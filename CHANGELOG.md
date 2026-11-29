@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.10.0 — 2026-11-29
+
+- **New: own names for the KNX operation modes.** KNX calls them Comfort, Standby, Economy and Building protection;
+  many installations use Standby as the daytime and Economy as the night setback. Enter your names in the options
+  (e.g. Standby → "Day", Economy → "Night"); they are written into the KNX integration's translation files. Only the
+  displayed text changes — the preset values stay the same, so automations, scripts and services keep working.
+  File patch, off by default; to write it, switch on "Restore missing patches automatically". Takes effect after a
+  restart.
+
 ## 0.9.1 — 2026-11-25
 
 - **Valves read their status once when they are added.** xknx reads status addresses only when it starts;
