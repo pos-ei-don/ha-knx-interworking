@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from . import Feature
 from .climate_command_delay import ClimateCommandDelay
+from .climate_preset_names import ClimatePresetNamesPatch
 from .climate_restore_state import ClimateRestoreStatePatch
 from .climate_status_text import ClimateStatusTextPatch
 from .cover_position_send import CoverPositionSendPatch
@@ -30,12 +31,14 @@ FEATURE_CLASSES: tuple[type[Feature], ...] = (
     ClimateCommandDelay,
     ClimateStatusTextPatch,
     ClimateRestoreStatePatch,
+    ClimatePresetNamesPatch,
     CoverPositionSendPatch,
 )
 
 __all__ = [
     "FEATURE_CLASSES",
     "ClimateCommandDelay",
+    "ClimatePresetNamesPatch",
     "ClimateRestoreStatePatch",
     "ClimateStatusTextPatch",
     "CoverPositionSendPatch",
