@@ -84,6 +84,14 @@
     [
       {
         "requires": [
+          "class CoverKnxConfig:",
+          "dpa.FB800.CURRENT_ABS_POS_BLINDS_PERCENT"
+        ],
+        "old": "    ga_position_state: Annotated[\n        GroupAddressConfig | None,\n        ga(\n            write=False,\n            valid_dpt=\"5.001\",\n            dpa_state=[dpa.FB800.CURRENT_ABS_POS_BLINDS_PERCENT],\n        ),\n    ] = None\n    invert_position: Annotated[bool, selector.BooleanSelector()] = False\n",
+        "new": "    ga_position_state: Annotated[\n        GroupAddressConfig | None,\n        ga(\n            write=False,\n            valid_dpt=\"5.001\",\n            dpa_state=[dpa.FB800.CURRENT_ABS_POS_BLINDS_PERCENT],\n        ),\n    ] = None\n    position_state_send: Annotated[bool, selector.BooleanSelector()] = False\n    invert_position: Annotated[bool, selector.BooleanSelector()] = False\n"
+      },
+      {
+        "requires": [
           "CONF_GA_POSITION_STATE"
         ],
         "old": "            probatio.Optional(CONF_GA_POSITION_STATE): GASelector(\n                write=False, valid_dpt=\"5.001\"\n            ),\n            probatio.Optional(CoverConf.INVERT_POSITION): selector.BooleanSelector(),\n            \"section_tilt_control\": KNXSectionFlat(collapsible=True),\n            probatio.Optional(CONF_GA_ANGLE): GASelector(valid_dpt=\"5.001\"),\n",

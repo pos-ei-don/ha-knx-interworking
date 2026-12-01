@@ -64,6 +64,27 @@ EDITS["storage/entity_store_schema.py"] = ("ga_status_text", [
             passive=False,
             valid_dpt=("16.000", "16.001"),
         ),"""},
+        # HA 2026.12: die Felder tragen zusaetzlich `dpa_state` (KNX-Funktionsbloecke). Diese Fassung muss VOR der
+        # 2026.11-Fassung stehen: deren toleranter Anker trifft in 2026.12 sonst `ga_humidity` in WeatherKnxConfig
+        # (gleiches Ende) und fuegt das Feld in die falsche Klasse ein (gefunden 2026-12-01 mit der Core-Testsuite).
+        {"requires": [_V2611_SCHEMA, "dpa.FB337.HUM_REL_ROOM"],
+         "old": """    ga_humidity_current: Annotated[
+        GroupAddressConfig | None,
+        ga(write=False, valid_dpt="9.007", dpa_state=[dpa.FB337.HUM_REL_ROOM]),
+    ] = None""",
+         "new": """    ga_humidity_current: Annotated[
+        GroupAddressConfig | None,
+        ga(write=False, valid_dpt="9.007", dpa_state=[dpa.FB337.HUM_REL_ROOM]),
+    ] = None
+    ga_status_text: Annotated[
+        GroupAddressConfig | None,
+        ga(
+            write=False,
+            state_required=True,
+            passive=False,
+            valid_dpt=("16.000", "16.001"),
+        ),
+    ] = None"""},
         {"requires": [_V2611_SCHEMA],
          "old": """    ga_humidity_current: Annotated[
         GroupAddressConfig | None, ga(write=False, valid_dpt="9.007")

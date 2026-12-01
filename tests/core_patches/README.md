@@ -23,6 +23,16 @@ Expected on 2026.11 as well: `test_config_store.py::test_typed_config_storage_ro
 `[climate_setpoint_shift]` — the stored form now includes the added fields (`position_state_send: false`,
 `ga_status_text: null`), which the hard-coded expectation does not know.
 
+Last run (2026-12-01, all four patches applied, Python 3.14):
+- Home Assistant 2026.12.0b0 — 934 passed; besides the 25 `test_llm_api.py` failures that also occur without the
+  patches (test environment), 4 expected differences: the schema snapshots `[cover]` and `[climate]`, the storage round
+  trip `[cover]`, and the new `test_entity_suggestions_existing_config.py::test_suggestions_for_other_channels` — all
+  because the stored/suggested form now carries `position_state_send: false`. The two patch tests pass (8/8).
+- Needed for 2026.12: an exact variant for `ga_position_state` (cover) and `ga_humidity_current` (climate), which now
+  carry `dpa_state`. Without the climate variant the tolerant anchor of the 2026.11 variant matched `ga_humidity` in
+  `WeatherKnxConfig` and inserted the field into the wrong class — `--status` still said `applied`, but the KNX climate
+  platform failed to set up. Exact variants must come first in the list.
+
 Last runs (2026-10-28, all three file patches applied, Python 3.14):
 - Home Assistant 2026.11.0b0 — 770 passed; failures: the 2 schema snapshots and 2 storage round trips above,
   plus 6 in `test_llm_api.py` that fail the same way without the patches (test environment).
