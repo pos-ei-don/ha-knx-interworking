@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.10.1 — 2026-12-01
+
+Compatibility with Home Assistant 2026.12 — and still with 2026.11.
+
+- **The cover position and status text patches work on Home Assistant 2026.12.** 2026.12 adds KNX function block
+  references (`dpa_state`) to the group address fields of the UI configuration. Against 2026.12.0b0 the cover position
+  patch reported `anchors-missing` and wrote nothing.
+- **The status text patch no longer writes into the wrong class.** On 2026.12 the tolerant anchor of its 2026.11
+  version matched `ga_humidity` of the KNX weather configuration instead of `ga_humidity_current` of the climate
+  configuration. The field ended up in the wrong place, `--status` still said `applied`, and the KNX climate platform
+  failed to set up. Both patches now carry an exact 2026.12 version that is checked before the older one.
+- **Update before upgrading Home Assistant.** With "Restore missing patches automatically" switched on, 0.10.0 would
+  re-apply the status text patch after the upgrade to 2026.12 in the wrong place.
+- Checked against the KNX test suite of Home Assistant 2026.12.0b0 with all four patches applied: 934 passed; the only
+  differences are the expected ones listed in `tests/core_patches/README.md`. On 2026.11.3 the patches are unchanged
+  (`applied`, nothing to write).
+
 ## 0.10.0 — 2026-11-29
 
 - **New: own names for the KNX operation modes.** KNX calls them Comfort, Standby, Economy and Building protection;
