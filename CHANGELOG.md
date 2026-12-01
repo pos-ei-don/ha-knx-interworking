@@ -9,8 +9,7 @@ Compatibility with Home Assistant 2026.12 — and still with 2026.11.
   patch reported `anchors-missing` and wrote nothing.
 - **The status text patch no longer writes into the wrong class.** On 2026.12 the tolerant anchor of its 2026.11
   version matched `ga_humidity` of the KNX weather configuration instead of `ga_humidity_current` of the climate
-  configuration. The field ended up in the wrong place, `--status` still said `applied`, and the KNX climate platform
-  failed to set up. Both patches now carry an exact 2026.12 version that is checked before the older one.
+  configuration.
 - **Update before upgrading Home Assistant.** With "Restore missing patches automatically" switched on, 0.10.0 would
   re-apply the status text patch after the upgrade to 2026.12 in the wrong place.
 - Checked against the KNX test suite of Home Assistant 2026.12.0b0 with all four patches applied: 934 passed; the only
