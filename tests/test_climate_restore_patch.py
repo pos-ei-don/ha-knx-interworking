@@ -163,6 +163,9 @@ def test_apply_status_revert(tmp_path: Path, source: str) -> None:
         "            self._restore_last_state(last_state, last_hvac_mode)\n        await super().async_added_to_hass()\n",
         "    def extra_restore_state_data(self) -> KNXClimateExtraStoredData:",
         "    def _set_last_hvac_mode(self, mode: XknxClimateMode, hvac_mode: HVACMode) -> None:",
+        "            if not self._device.supports_on_off and mode.controller_modes\n",
+        "            and operation_mode in mode.gather_operation_modes(only_writable=False)\n",
+        "                        mode.remote_value_operation_mode_standby,\n",
     ):
         assert snippet in patched
     # placed before ClimateServiceArgument on dev, before HVACAction in the releases - alphabetical in both
@@ -248,3 +251,38 @@ def test_previous_version_with_another_restore_method_writes_nothing(tmp_path: P
     rc, out = _run(root, "--revert")
     assert rc == 2 and "NOT reverted" in out
     assert _text(root) == source
+
+
+@pytest.mark.parametrize("source", [RELEASE, DEV], ids=["release", "dev"])
+def test_version_0102_is_replaced(tmp_path: Path, source: str) -> None:
+    mod = _module()
+    v0102, problems = mod._anchor.apply_hunks(source, [list(e) for e in mod.EDITS_0102])
+    assert not problems and "mode.controller_modes or mode.gather_controller_modes(" in v0102
+    fresh = _root(tmp_path / "fresh", source)
+    _run(fresh)
+    root = _root(tmp_path / "upgrade", v0102)
+    assert _status(root) == "partial"
+    rc, out = _run(root)
+    assert rc == 0 and "replaces the previous version" in out
+    assert _status(root) == "applied"
+    assert _text(root) == _text(fresh)
+    backup = _file(root).with_name("climate.py.knxrestore.bak")
+    assert backup.read_bytes().decode() == source  # the unpatched file, not the 0.10.2 version
+    assert _run(root, "--revert")[0] == 0 and _text(root) == source
+
+
+@pytest.mark.parametrize("source", [RELEASE, DEV], ids=["release", "dev"])
+def test_revert_takes_back_version_0102(tmp_path: Path, source: str) -> None:
+    mod = _module()
+    v0102, _ = mod._anchor.apply_hunks(source, [list(e) for e in mod.EDITS_0102])
+    root = _root(tmp_path, v0102)
+    assert _run(root, "--revert")[0] == 0
+    assert _text(root) == source
+
+
+def test_versions_differ_only_in_two_blocks() -> None:
+    mod = _module()
+    changed = [n for n, (a, b) in enumerate(zip(mod.EDITS, mod.EDITS_0102, strict=True)) if a != b]
+    assert len(changed) == 2
+    assert mod.RESTORE_METHOD != mod.RESTORE_METHOD_0102
+    assert mod.AFTER_UPDATE_NEW != mod.AFTER_UPDATE_NEW_0102

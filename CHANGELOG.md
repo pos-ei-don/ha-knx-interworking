@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.10.3 — DRAFT (not released)
+
+- **The climate restore patch follows the second review of home-assistant/core#187417.**
+  - Thermostats with a separate on/off address keep the controller mode the bus reported, even if it is not
+    configured as writable. Before, a thermostat that was switched off in Cool came back as Heat after a restart
+    until the bus answered.
+  - The preset is restored like a value received from the bus, also if it can't be selected in Home Assistant.
+  - Thermostats whose preset comes from separate 1-bit objects (comfort, night, frost, standby) and that have no
+    readable combined operation mode or status object keep showing Standby after a restart, as before the patch. These
+    objects can all answer 0, which the KNX library ignores, so a restored preset could stay wrong.
+
+  Works on Home Assistant 2026.11 and 2026.12.
+- **Updating replaces the 0.10.2 version of the patch.** As with 0.10.2: with "Restore missing patches automatically"
+  switched on, it is rewritten at the next start and takes effect after one more restart.
+
 ## 0.10.2 — 2026-12-02
 
 - **The climate restore patch follows the reviewed pull request.** It now carries the code of
