@@ -229,3 +229,22 @@ def test_changed_code_reports_anchors_missing(tmp_path: Path) -> None:
     assert _status(root) == "anchors-missing"
     assert _run(root)[0] == 2
     assert _text(root) == source
+
+
+def test_previous_version_with_another_restore_method_writes_nothing(tmp_path: Path) -> None:
+    """Taking back the previous version must leave no restore method; one still there is unknown code - keep out."""
+    mod = _module()
+    previous, _ = mod._anchor.apply_hunks(RELEASE, [list(e) for e in mod.PREVIOUS_EDITS])
+    extra = "    def _restore_last_state(self, state):\n        pass\n\n"
+    yaml_class = '    """Representation of a KNX climate device configured from YAML."""\n'
+    source = previous.replace(yaml_class, yaml_class + "\n" + extra)
+    assert source.count(mod.MARKER) == 2
+    base, why = mod.unpatched_base(source)
+    assert base is None and "marker left" in why
+    root = _root(tmp_path, source)
+    rc, out = _run(root)
+    assert rc == 2 and "cannot be taken back" in out
+    assert _text(root) == source
+    rc, out = _run(root, "--revert")
+    assert rc == 2 and "NOT reverted" in out
+    assert _text(root) == source
