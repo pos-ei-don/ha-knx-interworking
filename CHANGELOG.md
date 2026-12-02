@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased — DRAFT, not yet approved
+
+- **The climate restore patch follows the reviewed pull request.** It now carries the code of
+  home-assistant/core#187417 after the code owner's review:
+  - The mode a thermostat had before it was switched off is stored with its last state. A thermostat that was off
+    at the restart comes back off, and turns on in that mode again.
+  - Turning on only uses a controller mode that can be sent to the device. Before, a mode reported by the bus but
+    not configured as writable could make turning on fail.
+  Works on Home Assistant 2026.11 and 2026.12.
+- **Updating replaces the previous version of the patch.** With "Restore missing patches automatically" switched on,
+  it is rewritten at the next start and takes effect after one more restart. Without it, the patch shows as
+  `partial` until you apply it.
+
 ## 0.10.1 — 2026-12-01
 
 Compatibility with Home Assistant 2026.12 — and still with 2026.11.

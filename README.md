@@ -53,7 +53,9 @@ Tools → Actions) and a button, so you can re-run it after a change instead of 
 * **Climate: restore the last state after a restart** — after a restart, KNX `climate` entities report
   `off` and preset `standby` until the bus has been read, which can take minutes on a large
   installation. This restores the last known on/off state, mode and preset meanwhile — internally,
-  no telegram is sent, and the first real telegram replaces it. Core does the same for switches since
+  no telegram is sent, and the first real telegram replaces it. A thermostat that was switched off
+  comes back with the mode it had before. It carries
+  [home-assistant/core#187417](https://github.com/home-assistant/core/pull/187417). Core does the same for switches since
   [home-assistant/core#176352](https://github.com/home-assistant/core/pull/176352). The first restart
   after enabling has nothing stored yet; from the second on it takes effect. ⚠️ **Modifies core
   files too** — same conditions as above.

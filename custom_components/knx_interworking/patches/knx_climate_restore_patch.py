@@ -10,9 +10,18 @@ controller mode and preset (operation mode) are pre-filled from the last state -
 and the ClimateMode attributes send no telegram), before the device is registered on the bus; the first real
 telegram overwrites them. The target temperature is deliberately not restored (inconsistent with setpoint shift).
 
+Since 0.10.2 the code is that of home-assistant/core#187417 after the code owner's review: the last non-off HVAC mode
+is stored as extra restore data (`KNXClimateExtraStoredData`), so an entity that was switched off by its on/off address
+comes back with the mode it had before, and `turn_on` only remembers controller modes it can write. The edits are the
+lines of the pull request; the import of `ClimateEntityStateAttribute` is placed so it fits both the releases
+(2026.11, 2026.12) and `dev`.
+
 Anchors are matched tolerantly and the result is checked before writing (see _anchor.py). Coexists with the
 status-text patch on the same file: --revert takes back exactly these edits (reverse replacement, no backup copy),
 so the other patch stays untouched. A backup (.knxrestore.bak) is still written when applying.
+
+An older version of this patch (0.8.3 - 0.10.1, PREVIOUS_EDITS) counts as `partial`. Applying takes it back first and
+writes the current one; --revert takes back whichever of the two is there.
 
     python3 knx_climate_restore_patch.py <ROOT> [--check|--revert|--status|--orphans]
 """
@@ -34,7 +43,156 @@ REL = "climate.py"
 SUFFIX = ".knxrestore.bak"
 MARKER = "def _restore_last_state("
 
-RESTORE_METHOD = '''    def _restore_last_state(self, last_state: State) -> None:
+EXTRA_DATA_CLASS = '''@dataclass
+class KNXClimateExtraStoredData(ExtraStoredData):
+    """Last non-off HVAC mode of a KNX climate entity, stored for restoring."""
+
+    last_hvac_mode: HVACMode
+
+    @override
+    def as_dict(self) -> dict[str, Any]:
+        """Return a dict representation of the extra data."""
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, restored: dict[str, Any]) -> Self | None:
+        """Initialize stored data from a dict."""
+        try:
+            last_hvac_mode = HVACMode(restored["last_hvac_mode"])
+        except KeyError, ValueError:
+            return None
+        if last_hvac_mode is HVACMode.OFF:
+            return None
+        return cls(last_hvac_mode=last_hvac_mode)
+
+
+'''
+
+RESTORE_METHOD = '''    def _restore_last_state(
+        self, last_state: State, last_hvac_mode: HVACMode | None
+    ) -> None:
+        """Restore on/off and modes until they are updated from the bus."""
+        if (mode := self._device.mode) is not None and last_hvac_mode is not None:
+            # the controller keeps this mode while turned off by the on/off address
+            self._restore_controller_mode(mode, last_hvac_mode)
+            self._set_last_hvac_mode(mode, last_hvac_mode)
+        try:
+            hvac_mode = HVACMode(last_state.state)
+        except ValueError:  # unknown, unavailable or invalid
+            return
+        if self._device.supports_on_off:
+            self._device.on.value = hvac_mode != HVACMode.OFF
+        if mode is None:
+            return
+        if hvac_mode != HVACMode.OFF or not self._device.supports_on_off:
+            self._restore_controller_mode(mode, hvac_mode)
+        # a mode that is not writable doesn't replace the stored last hvac mode
+        self._set_last_hvac_mode(mode, hvac_mode)
+
+        # the preset_mode state attribute only exists when operation modes are writable
+        # inverse of the preset_mode property: operation_mode.name.lower()
+        operation_mode = HVACOperationMode.__members__.get(
+            str(
+                last_state.attributes.get(ClimateEntityStateAttribute.PRESET_MODE)
+            ).upper()
+        )
+        if operation_mode is not None and operation_mode in mode.operation_modes:
+            mode.operation_mode = operation_mode
+
+    @staticmethod
+    def _restore_controller_mode(mode: XknxClimateMode, hvac_mode: HVACMode) -> None:
+        """Restore the controller mode like a value received from the bus.
+
+        hvac_mode shows any mode the state addresses can report, even if it is
+        not writable.
+        """
+        if (
+            knx_controller_mode := CONTROLLER_MODES_INV.get(hvac_mode)
+        ) in mode.gather_controller_modes(only_writable=False):
+            mode.controller_mode = knx_controller_mode
+
+'''
+
+EXTRA_DATA_PROPERTY = '''    @property
+    @override
+    def extra_restore_state_data(self) -> KNXClimateExtraStoredData:
+        """Return the last non-off HVAC mode to be restored."""
+        return KNXClimateExtraStoredData(last_hvac_mode=self._last_hvac_mode)
+
+'''
+
+AFTER_UPDATE_OLD = '''        """Call after device was updated."""
+        if self._device.mode is not None and self._device.mode.supports_controller_mode:
+            hvac_mode = CONTROLLER_MODES.get(
+                self._device.mode.controller_mode, self.default_hvac_mode
+            )
+            if hvac_mode is not HVACMode.OFF:
+                self._last_hvac_mode = hvac_mode
+        super().after_update_callback(device)
+'''
+
+AFTER_UPDATE_NEW = '''        """Call after device was updated."""
+        if self._device.mode is not None and self._device.mode.supports_controller_mode:
+            self._set_last_hvac_mode(
+                self._device.mode,
+                CONTROLLER_MODES.get(
+                    self._device.mode.controller_mode, self.default_hvac_mode
+                ),
+            )
+        super().after_update_callback(device)
+
+    def _set_last_hvac_mode(self, mode: XknxClimateMode, hvac_mode: HVACMode) -> None:
+        """Remember a non-off HVAC mode to be used by turn_on.
+
+        turn_on can only set writable controller modes. Without writable controller
+        modes, the last mode is only listed in hvac_modes (with an on/off address).
+        """
+        if hvac_mode is not HVACMode.OFF and CONTROLLER_MODES_INV.get(hvac_mode) in (
+            mode.controller_modes or mode.gather_controller_modes(only_writable=False)
+        ):
+            self._last_hvac_mode = hvac_mode
+'''
+
+ADDED_DOC = '        """Store register state change callback and start device object."""\n'
+
+EDITS: list[tuple[str, str]] = [
+    ("from typing import Any, override\n",
+     "from dataclasses import asdict, dataclass\nfrom typing import Any, Self, override\n"),
+    # right after ClimateEntityFeature: fits 2026.11/2026.12 (HVACAction follows) and dev (ClimateServiceArgument)
+    ("    ClimateEntity,\n    ClimateEntityFeature,\n",
+     "    ClimateEntity,\n    ClimateEntityFeature,\n    ClimateEntityStateAttribute,\n"),
+    ("from homeassistant.core import HomeAssistant\n",
+     "from homeassistant.core import HomeAssistant, State\n"),
+    ("from homeassistant.helpers.typing import ConfigType\n",
+     "from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity\n"
+     "from homeassistant.helpers.typing import ConfigType\n"),
+    ("class _KnxClimate(ClimateEntity, _KnxEntityBase):",
+     EXTRA_DATA_CLASS + "class _KnxClimate(ClimateEntity, _KnxEntityBase, RestoreEntity):"),
+    # before super(): the device is not registered on the bus yet, nothing received gets overwritten
+    (ADDED_DOC + "        await super().async_added_to_hass()\n",
+     ADDED_DOC
+     + "        if (last_state := await self.async_get_last_state()) is not None:\n"
+     "            last_hvac_mode = None\n"
+     "            if (extra_data := await self.async_get_last_extra_data()) is not None and (\n"
+     "                stored := KNXClimateExtraStoredData.from_dict(extra_data.as_dict())\n"
+     "            ) is not None:\n"
+     "                last_hvac_mode = stored.last_hvac_mode\n"
+     "            self._restore_last_state(last_state, last_hvac_mode)\n"
+     "        await super().async_added_to_hass()\n"),
+    ("    @override\n    async def async_added_to_hass(self) -> None:\n" + ADDED_DOC,
+     RESTORE_METHOD + "    @override\n    async def async_added_to_hass(self) -> None:\n" + ADDED_DOC),
+    ("        await super().async_will_remove_from_hass()\n\n"
+     "    @override\n    def after_update_callback(self, device: XknxDevice) -> None:\n",
+     "        await super().async_will_remove_from_hass()\n\n"
+     + EXTRA_DATA_PROPERTY
+     + "    @override\n    def after_update_callback(self, device: XknxDevice) -> None:\n"),
+    ("    def after_update_callback(self, device: XknxDevice) -> None:\n" + AFTER_UPDATE_OLD,
+     "    def after_update_callback(self, device: XknxDevice) -> None:\n" + AFTER_UPDATE_NEW),
+]
+
+# --- the version shipped in 0.8.3 - 0.10.1 (before the review of home-assistant/core#187417) ---
+# Only used to recognise and take back that version; never written.
+PREVIOUS_RESTORE_METHOD = '''    def _restore_last_state(self, last_state: State) -> None:
         """Restore on/off and modes until they are updated from the bus."""
         try:
             hvac_mode = HVACMode(last_state.state)
@@ -69,7 +227,7 @@ RESTORE_METHOD = '''    def _restore_last_state(self, last_state: State) -> None
 
 '''
 
-EDITS: list[tuple[str, str]] = [
+PREVIOUS_EDITS: list[tuple[str, str]] = [
     ("from homeassistant.components.climate import (\n    FAN_HIGH,",
      "from homeassistant.components.climate import (\n    ATTR_PRESET_MODE,\n    FAN_HIGH,"),
     ("from homeassistant.core import HomeAssistant\n",
@@ -78,17 +236,13 @@ EDITS: list[tuple[str, str]] = [
      "from homeassistant.helpers.restore_state import RestoreEntity\nfrom homeassistant.helpers.typing import ConfigType\n"),
     ("class _KnxClimate(ClimateEntity, _KnxEntityBase):",
      "class _KnxClimate(ClimateEntity, _KnxEntityBase, RestoreEntity):"),
-    # before super(): the device is not registered on the bus yet, nothing received gets overwritten
-    ('        """Store register state change callback and start device object."""\n'
-     "        await super().async_added_to_hass()\n",
-     '        """Store register state change callback and start device object."""\n'
-     "        if (last_state := await self.async_get_last_state()) is not None:\n"
+    (ADDED_DOC + "        await super().async_added_to_hass()\n",
+     ADDED_DOC
+     + "        if (last_state := await self.async_get_last_state()) is not None:\n"
      "            self._restore_last_state(last_state)\n"
      "        await super().async_added_to_hass()\n"),
-    ("    @override\n    async def async_added_to_hass(self) -> None:\n"
-     '        """Store register state change callback and start device object."""\n',
-     RESTORE_METHOD + "    @override\n    async def async_added_to_hass(self) -> None:\n"
-     '        """Store register state change callback and start device object."""\n'),
+    ("    @override\n    async def async_added_to_hass(self) -> None:\n" + ADDED_DOC,
+     PREVIOUS_RESTORE_METHOD + "    @override\n    async def async_added_to_hass(self) -> None:\n" + ADDED_DOC),
 ]
 
 KNOWN_MODES = ("", "--check", "--revert", "--status", "--orphans")
@@ -102,17 +256,17 @@ def _atomic_write(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
-def revert_text(text: str) -> tuple[str | None, str]:
+def revert_text(text: str, edits: list[tuple[str, str]] = EDITS) -> tuple[str | None, str]:
     """Take back exactly these edits, matched as tolerantly as when applying (reverse order).
 
     Returns (text, "") or (None, reason) - all or nothing."""
-    if all(new in text for _, new in EDITS):
+    if all(new in text for _, new in edits):
         out = text  # unchanged since applying: exact reverse replacement, byte-identical
-        for old, new in reversed(EDITS):
+        for old, new in reversed(edits):
             out = out.replace(new, old, 1)
         return out, ""
     out = text  # cosmetically drifted upstream code: as tolerant as apply_hunks
-    for n, (old, new) in reversed(list(enumerate(EDITS))):
+    for n, (old, new) in reversed(list(enumerate(edits))):
         head, mid_old, mid_new, tail = _anchor._split_lines(old, new)
         hit = _anchor.locate(out, head, _anchor.adapt(mid_new, out), tail)
         if not isinstance(hit, _anchor.Hit):
@@ -124,15 +278,37 @@ def revert_text(text: str) -> tuple[str | None, str]:
     return out, ""
 
 
+def _current_method_applied(text: str) -> bool:
+    """Whether the restore method of the current version is in the file (then any rest is just `partial`)."""
+    method = next(e for e in EDITS if e[1].startswith(RESTORE_METHOD))
+    return _anchor.hunk_state(text, list(method))[0] == _anchor.STATE_APPLIED
+
+
+def unpatched_base(text: str) -> tuple[str | None, str]:
+    """The text to apply the current edits to: an older version of this patch is taken back first.
+
+    Returns (text, "") or (None, reason) when a restore method is there that is neither the current one nor a
+    complete previous version - then nothing may be written."""
+    if MARKER not in text or _current_method_applied(text):
+        return text, ""
+    base, why = revert_text(text, PREVIOUS_EDITS)
+    if base is None or MARKER in base:
+        return None, f"an older or unknown version of this patch is applied and cannot be taken back ({why or 'marker left'})"
+    return base, ""
+
+
 def plan() -> tuple[str | None, str | None, list[str], list[str]]:
     """(before, after, anchor problems, safety problems) - nothing is written here."""
     f = KNX / REL
     if not f.exists():
         return None, None, [f"{REL}: file missing"], []
     before = f.read_text(encoding="utf-8")
-    after, problems = _anchor.apply_hunks(before, [list(e) for e in EDITS])
+    base, why = unpatched_base(before)
+    if base is None:
+        return before, None, [f"{REL}: {why}"], []
+    after, problems = _anchor.apply_hunks(base, [list(e) for e in EDITS])
     anchors = [f"{REL}: {p}" for p in problems]
-    unsafe = _anchor.check_source(REL, before, after) if not problems and after != before else []
+    unsafe = _anchor.check_source(REL, base, after) if not problems and after != before else []
     return before, after, anchors, unsafe
 
 
@@ -146,7 +322,7 @@ def status() -> str:
     if all(st == _anchor.STATE_APPLIED for st in states):
         return "applied"
     if MARKER in t or _anchor.STATE_APPLIED in states:
-        return "partial"
+        return "partial"  # also an older version of this patch: applying replaces it
     if _anchor.STATE_GONE in states:
         return "anchors-missing"
     _b, _a, anchors, unsafe = plan()
@@ -176,6 +352,10 @@ def main() -> int:
             print(f"  ~ {REL}: patch not applied")
             return 0
         reverted, why = revert_text(t)
+        if reverted is None:  # perhaps the version before 0.10.2
+            previous, _why = revert_text(t, PREVIOUS_EDITS)
+            if previous is not None and MARKER not in previous:
+                reverted = previous
         if reverted is None:
             print(f"  ~ {REL}: edits no longer as applied ({why}) - NOT reverted")
             return 2
@@ -202,11 +382,17 @@ def main() -> int:
     if after == before:
         print(f"  ~ {REL}: already patched")
         return 0
-    print(f"  ok {REL}: anchors found, check passed")
+    base, _why = unpatched_base(before)
+    upgrade = base != before
+    print(f"  ok {REL}: anchors found, check passed" + (" (replaces the previous version)" if upgrade else ""))
     if MODE == "--check":
         print("--check: nothing written")
         return 0
-    shutil.copy(f, Path(str(f) + SUFFIX))
+    bak = Path(str(f) + SUFFIX)
+    if upgrade:
+        bak.write_text(base, encoding="utf-8")  # the backup holds the unpatched file, not the previous version
+    else:
+        shutil.copy(f, bak)
     _atomic_write(f, after)
     print(f"  + {REL} (backup: {REL}{SUFFIX})")
     ok, msg = _anchor.import_probe(ROOT, [REL])
