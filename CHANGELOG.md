@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — DRAFT, not yet approved
+## 0.10.2 — 2026-12-02
 
 - **The climate restore patch follows the reviewed pull request.** It now carries the code of
   home-assistant/core#187417 after the code owner's review:
@@ -8,6 +8,7 @@
     at the restart comes back off, and turns on in that mode again.
   - Turning on only uses a controller mode that can be sent to the device. Before, a mode reported by the bus but
     not configured as writable could make turning on fail.
+
   Works on Home Assistant 2026.11 and 2026.12.
 - **Updating replaces the previous version of the patch.** With "Restore missing patches automatically" switched on,
   it is rewritten at the next start and takes effect after one more restart. Without it, the patch shows as
