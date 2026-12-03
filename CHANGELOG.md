@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.3 — 2026-12-03
+
+- **A slow status check after a restart no longer marks a file patch as failed.** Right after a Home Assistant restart
+  the status check of the climate status text patch took longer than its 30 seconds — Home Assistant was busy starting
+  its integrations, the check itself needs under a second. Stopping it then failed with `ProcessLookupError`, because the
+  check had just finished, and the function stayed "failed" until the next restart. Now a timeout shows as "blocked,
+  retrying", and the check is repeated every 30 seconds, up to 10 times. Nothing is written or reverted on a timeout.
+- The repair issue follows the reason while a blocked function is retried (for example when the retries run out).
+- Tested: the subprocess helper is tested on its own (`tests/test_subprocess_timeout.py`, 3 tests); taking back the
+  guard makes one of them fail. The Home Assistant test environment was not available, so the retry path is reviewed,
+  not run.
+
 ## 0.10.2 — 2026-12-02
 
 - **The climate restore patch follows the reviewed pull request.** It now carries the code of

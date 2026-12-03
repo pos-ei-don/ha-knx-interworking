@@ -79,6 +79,9 @@ class Feature(ABC):
         self.state: FeatureState = FeatureState.DISABLED
         self.detail: str = ""
         self._applied_fingerprint: str | None = None
+        #: Set by a feature whose block is expected to clear by itself (e.g. a file patch whose status check timed out
+        #: while Home Assistant was busy starting). The heartbeat then retries it even when ``heartbeat`` is False.
+        self.retry_blocked: bool = False
 
     # --- configuration changes -------------------------------------------
     def config_fingerprint(self) -> str:
@@ -283,14 +286,18 @@ class FeatureManager:
         try:
             healed = False
             for key, feature in self.features.items():
-                if not feature.heartbeat:
+                if not feature.heartbeat and not (
+                    feature.retry_blocked and feature.state is FeatureState.BLOCKED
+                ):
                     continue  # checked once at setup - nothing can change at runtime
                 # A blocked feature is retried: the usual reason is that KNX was not
                 # (yet) available, which fixes itself once it is back.
                 if feature.state is FeatureState.BLOCKED and self.wanted(key):
-                    before = feature.state
+                    before, before_detail = feature.state, feature.detail
                     await feature.async_enable()
-                    if feature.state is not before:
+                    # A changed reason counts too, so the repair issue shows the current one
+                    # (e.g. a file patch's timeout retries running out).
+                    if feature.state is not before or feature.detail != before_detail:
                         healed = True
                     continue
                 if feature.state not in (FeatureState.ACTIVE, FeatureState.DEGRADED):

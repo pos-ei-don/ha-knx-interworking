@@ -37,7 +37,6 @@ here touches a core file without two explicit decisions by the user.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 from collections.abc import Mapping
@@ -50,6 +49,7 @@ from homeassistant.helpers import selector
 
 from ..const import CONF_PATCH_AUTO_RESTORE, DOMAIN, ISSUE_PATCH_RESTART, Category, Risk
 from . import Feature, FeatureBlocked, Precondition
+from ._subprocess import ScriptTimeout, run_script
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -75,6 +75,10 @@ STATE_FILE_MISSING = "file-missing"
 # The status call spawns a process. It is read once when the feature is enabled;
 # the cache only guards against a burst of reconfigurations.
 STATUS_CACHE_SECONDS = 300
+
+# A status check that times out right after a restart is a busy Home Assistant, not a broken patch (2026-12-03:
+# > 30 s at startup, < 1 s afterwards). The heartbeat (30 s) retries it this many times before giving up.
+STATUS_TIMEOUT_RETRIES = 10
 
 
 class FilePatchFeature(Feature):
@@ -104,6 +108,7 @@ class FilePatchFeature(Feature):
         # Set the instant we start writing files this session (before the write,
         # not after success) so a partial/failed write still gets rolled back.
         self._wrote_this_session = False
+        self._status_timeouts = 0
 
     @classmethod
     def script(cls) -> Path:
@@ -143,28 +148,11 @@ class FilePatchFeature(Feature):
         return root if (root / "homeassistant" / "components" / "knx").is_dir() else None
 
     async def _run(self, *args: str, timeout: float = 60.0) -> tuple[int, str]:
-        """Run the patch script. Returns (returncode, stdout+stderr)."""
+        """Run the patch script. Returns (returncode, stdout+stderr). Raises :class:`ScriptTimeout`."""
         root = self._root()
         if root is None:
             return 1, "could not locate the homeassistant package"
-        proc = await asyncio.create_subprocess_exec(
-            "python3",
-            str(self.script()),
-            str(root),
-            *args,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-        )
-        try:
-            out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-        except TimeoutError:
-            proc.kill()
-            try:
-                await asyncio.wait_for(proc.wait(), timeout=5)  # reap, but never hang
-            except TimeoutError:
-                pass  # child is defunct/unreapable — don't block the loop on it
-            return 1, f"patch script timed out after {timeout:.0f} s"
-        return proc.returncode or 0, out.decode(errors="replace").strip()
+        return await run_script(["python3", str(self.script()), str(root), *args], timeout=timeout)
 
     async def _read_status(self, *, force: bool = False) -> str:
         """Current patch state, cached — it costs a process."""
@@ -205,7 +193,21 @@ class FilePatchFeature(Feature):
         """Report the state; write the patch back only if allowed to."""
         # Read once when the feature comes up. There is no heartbeat for file
         # patches, so this is the check - and it is the only one needed.
-        state = await self._read_status(force=self._status is None)
+        try:
+            state = await self._read_status(force=self._status is None)
+        except ScriptTimeout as err:
+            self._status_timeouts += 1
+            self.retry_blocked = self._status_timeouts <= STATUS_TIMEOUT_RETRIES
+            raise FeatureBlocked(
+                f"the status check of the patch did not answer ({err}) — Home Assistant is probably still busy "
+                + (
+                    f"starting. Retrying automatically (attempt {self._status_timeouts} of {STATUS_TIMEOUT_RETRIES})."
+                    if self.retry_blocked
+                    else "or the system is overloaded. Gave up retrying; reload the integration to check again."
+                )
+            ) from err
+        self._status_timeouts = 0
+        self.retry_blocked = False
 
         if state == STATE_APPLIED:
             # "applied" only says the files are patched. If this Home Assistant process wrote them, the running
@@ -245,7 +247,10 @@ class FilePatchFeature(Feature):
             )
 
         self._wrote_this_session = True  # BEFORE the write: a partial write must revert
-        rc, out = await self._run()
+        try:
+            rc, out = await self._run()
+        except ScriptTimeout as err:
+            rc, out = 1, str(err)
         state = await self._read_status(force=True)
         if state != STATE_APPLIED:
             raise RuntimeError(f"applying failed (rc={rc}, state={state}): {out[-300:]}")
@@ -296,7 +301,10 @@ class FilePatchFeature(Feature):
             # is set *before* the write, so a partial/failed write is still undone.
             self._status = None
             return
-        rc, out = await self._run("--revert", timeout=60.0)
+        try:
+            rc, out = await self._run("--revert", timeout=60.0)
+        except ScriptTimeout as err:
+            rc, out = 1, str(err)
         self._status = None
         self._wrote_this_session = False  # our write is undone
         self._applied_by_us = 0  # reset the reporting counter too
