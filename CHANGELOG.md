@@ -1,11 +1,11 @@
 # Changelog
 
-## Unreleased — DRAFT, not yet approved
+## 0.10.5 — 2026-12-04
 
 - **New: a read-only LLM API for assistants.** KNX Interworking registers the LLM API *KNX Interworking*
   (`knx_interworking`). From Home Assistant 2026.12 on it is also its own MCP endpoint,
   `/api/mcp/knx_interworking` (admin users only); on older versions a conversation agent can use it.
-  Three tools:
+  Four tools:
   - `kiw_patches` — which core patches are applied, partial, missing, not applicable or switched off, with the
     reason, a pending restart, the time of the last check, and the versions of the integration and Home Assistant.
   - `kiw_diagnose` — the diagnostics at a glance (decode errors, DPT conflicts, duplicate writers, ETS project
