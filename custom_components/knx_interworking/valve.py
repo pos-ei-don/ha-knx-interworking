@@ -19,7 +19,7 @@ to the current instance and re-registers otherwise.
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.valve import (
@@ -34,6 +34,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.util import dt as dt_util
 from xknx.devices import Cover as XknxCover
 
 from ._knx import knx_module
@@ -52,6 +53,14 @@ _LOGGER = logging.getLogger(__name__)
 
 REATTACH_INTERVAL = timedelta(seconds=30)
 
+# Live valve entities per config entry, for read-only reporting (llm_api.py). Filled and emptied here only.
+VALVES_KEY = f"{DOMAIN}_valves"
+
+
+def valve_entities(hass: HomeAssistant, entry_id: str) -> list[KnxInterworkingValve]:
+    """The valve entities of a config entry that are currently set up."""
+    return list(hass.data.get(VALVES_KEY, {}).get(entry_id, {}).values())
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -62,6 +71,13 @@ async def async_setup_entry(
     known: dict[str, dict[str, Any]] = {}
     entities: dict[str, KnxInterworkingValve] = {}
     busy: set[str] = set()
+    hass.data.setdefault(VALVES_KEY, {})[entry.entry_id] = entities
+
+    @callback
+    def _forget() -> None:  # must return None: a return value would be scheduled as a job on unload
+        hass.data.get(VALVES_KEY, {}).pop(entry.entry_id, None)
+
+    entry.async_on_unload(_forget)
 
     def _add(subentry: ConfigSubentry) -> None:
         known[subentry.subentry_id] = dict(subentry.data)
@@ -159,6 +175,10 @@ class KnxInterworkingValve(ValveEntity, RestoreEntity):
             ValveDeviceClass(config.device_class) if config.device_class else None
         )
         self._restored_position: int | None = None
+        # For reporting only: whether the shown position is the restored one, and when the status address answered.
+        self._bridged = False
+        self._status_telegram: Any = None
+        self._status_at: datetime | None = None
 
     # --- xknx device lifecycle -------------------------------------------------
 
@@ -177,6 +197,7 @@ class KnxInterworkingValve(ValveEntity, RestoreEntity):
         if self._restored_position is not None and device.current_position() is None:
             # bridge the gap until the status read answers (no telegram sent)
             device.travelcalculator.set_position(cover_position(self._restored_position))
+            self._bridged = True
         self._device = device
         if self._config.ga_position_state and getattr(knx_module(self.hass), "connected", False):
             # The state updater of xknx reads only at its own start; a valve added
@@ -211,7 +232,12 @@ class KnxInterworkingValve(ValveEntity, RestoreEntity):
             self.async_write_ha_state()
 
     @callback
-    def _device_updated(self, _device: XknxCover) -> None:
+    def _device_updated(self, device: XknxCover) -> None:
+        telegram = getattr(getattr(device, "position_current", None), "telegram", None)
+        if telegram is not None and telegram is not self._status_telegram:
+            self._status_telegram = telegram
+            self._status_at = dt_util.now()
+            self._bridged = False
         self.async_write_ha_state()
 
     async def async_added_to_hass(self) -> None:
@@ -263,6 +289,40 @@ class KnxInterworkingValve(ValveEntity, RestoreEntity):
             "group_address_position_state": self._config.ga_position_state,
             "group_address_stop": self._config.ga_stop,
             "invert": self._config.invert,
+        }
+
+    def report(self) -> dict[str, Any]:
+        """Read-only snapshot for the LLM tool ``kiw_ventile``. Sends nothing."""
+        device = self._device
+        calc = getattr(device, "travelcalculator", None)
+        target = getattr(calc, "_travel_to_position", None)  # xknx keeps the target private
+        position = self.current_valve_position
+        moving = "opening" if self.is_opening else "closing" if self.is_closing else "stopped"
+        if position is None:
+            source = "unknown"
+        elif moving != "stopped":
+            source = "travel_time_estimate"
+        elif self._status_at is not None:
+            source = "status_address"
+        elif self._bridged:
+            source = "restored_last_state"
+        else:
+            source = "travel_time_estimate"
+        return {
+            "name": self._config.name,
+            "available": self.available,
+            "position_percent": position,
+            "target_percent": valve_position(target) if isinstance(target, int) else None,
+            "moving": moving,
+            "position_source": source,
+            "last_status_telegram": self._status_at,
+            "invert": self._config.invert,
+            "group_address_position": self._config.ga_position,
+            "group_address_position_state": self._config.ga_position_state,
+            "group_address_stop": self._config.ga_stop,
+            "travel_time_down_s": self._config.travel_time_down,
+            "travel_time_up_s": self._config.travel_time_up,
+            "device_class": self._config.device_class,
         }
 
     # --- commands ----------------------------------------------------------------

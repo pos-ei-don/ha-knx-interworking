@@ -26,6 +26,7 @@ from .const import DOMAIN
 from ._knx import knx_module
 from .features import FeatureManager
 from .features.catalog import FEATURE_CLASSES
+from .llm_api import async_register as async_register_llm_api
 from .services import async_register as async_register_services
 from .services import async_unregister as async_unregister_services
 
@@ -102,6 +103,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: KnxInterworkingEntry) ->
     # Register services only after the platforms set up: a setup failure has no
     # unload path, so registering earlier would leak the services until a restart.
     async_register_services(hass)
+    # Read-only LLM API (HA 2026.12+: also its own MCP endpoint /api/mcp/knx_interworking); unregistered on unload.
+    async_register_llm_api(hass, entry)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
 
     async def _heartbeat(_now: Any) -> None:

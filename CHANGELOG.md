@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.10.5 — 2026-12-04
+
+- **New: a read-only LLM API for assistants.** KNX Interworking registers the LLM API *KNX Interworking*
+  (`knx_interworking`). From Home Assistant 2026.12 on it is also its own MCP endpoint,
+  `/api/mcp/knx_interworking` (admin users only); on older versions a conversation agent can use it.
+  Four tools:
+  - `kiw_patches` — which core patches are applied, partial, missing, not applicable or switched off, with the
+    reason, a pending restart, the time of the last check, and the versions of the integration and Home Assistant.
+  - `kiw_diagnose` — the diagnostics at a glance (decode errors, DPT conflicts, duplicate writers, ETS project
+    check, reserved bits, season bit), and the findings of one of them on request.
+  - `kiw_ventile` — the valves: position, target, moving or not, where the position comes from, last change,
+    *Invert position*.
+  - `kiw_merkmale` — every feature with its risk class, on or off, state and own options (no secrets), plus safe
+    mode and `patch_auto_restore`.
+
+  The tools only read what the integration already knows. They send no telegram, change nothing, and do not start
+  a patch check or a rescan.
+  The API is for admin users only where Home Assistant supports that (2026.11 on); older versions register it without.
+
 ## 0.10.4 — 2026-12-04
 
 - **The climate restore patch follows the second review of home-assistant/core#187417.**
