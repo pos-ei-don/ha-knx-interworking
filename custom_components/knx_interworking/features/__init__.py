@@ -13,10 +13,12 @@ import logging
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.util import dt as dt_util
 
 from ..const import (
     CONF_FEATURES,
@@ -82,6 +84,9 @@ class Feature(ABC):
         #: Set by a feature whose block is expected to clear by itself (e.g. a file patch whose status check timed out
         #: while Home Assistant was busy starting). The heartbeat then retries it even when ``heartbeat`` is False.
         self.retry_blocked: bool = False
+        #: When the feature was last brought up (or found blocked/failed): the time a scan ran, or since when a
+        #: listener collects. Read-only reporting (LLM tools) uses it to say how old an answer is.
+        self.evaluated_at: datetime | None = None
 
     # --- configuration changes -------------------------------------------
     def config_fingerprint(self) -> str:
@@ -178,6 +183,7 @@ class Feature(ABC):
     # --- driven by the manager -------------------------------------------
     async def async_enable(self) -> None:
         """Check preconditions, then apply. Never raises."""
+        self.evaluated_at = dt_util.now()
         pre = self.check_preconditions()
         if not pre.ok:
             # Log on transition or when the reason changes, not on every retry:
@@ -224,6 +230,7 @@ class Feature(ABC):
         self.state = FeatureState.DISABLED
         self.detail = ""
         self._applied_fingerprint = None
+        self.evaluated_at = None
 
 
 @dataclass(slots=True)

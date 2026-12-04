@@ -40,12 +40,14 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Mapping
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import voluptuous as vol
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers import selector
+from homeassistant.util import dt as dt_util
 
 from ..const import CONF_PATCH_AUTO_RESTORE, DOMAIN, ISSUE_PATCH_RESTART, Category, Risk
 from . import Feature, FeatureBlocked, Precondition
@@ -103,6 +105,8 @@ class FilePatchFeature(Feature):
         super().__init__(*args, **kwargs)
         self._status: str | None = None
         self._status_at: float = 0.0
+        #: Wall-clock time of the last real ``--status`` run (the cache above is monotonic and not reportable).
+        self.status_checked_at: datetime | None = None
         self._applied_by_us = 0
         self._restart_pending = False
         # Set the instant we start writing files this session (before the write,
@@ -164,6 +168,7 @@ class FilePatchFeature(Feature):
         if rc != 0 or not word:
             word = STATE_FILE_MISSING
         self._status, self._status_at = word, now
+        self.status_checked_at = dt_util.now()
         return word
 
     # --- preconditions ----------------------------------------------------

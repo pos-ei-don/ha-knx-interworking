@@ -91,6 +91,24 @@ the same.
 > Everything else in this integration is a runtime hook or read-only and leaves no trace. If you
 > prefer nothing ever touch core files, simply leave these three off.
 
+**For assistants (LLM API / MCP)** — the integration registers a **read-only** LLM API,
+*KNX Interworking* (`knx_interworking`). Select it in a conversation agent, or — from Home Assistant
+2026.12 on — connect an MCP client to its own endpoint **`/api/mcp/knx_interworking`** (admin users
+only; needs the *Model Context Protocol Server* integration). Three tools:
+
+* `kiw_patches` — each core patch: applied / partial / missing / not applicable / disabled, the reason
+  when it is not applied, restart pending, time of the last status check; plus the versions of the
+  integration and of Home Assistant.
+* `kiw_diagnose` — all diagnostics at a glance (decode errors, DPT conflicts, duplicate writers, ETS
+  project check, reserved bits, season bit); with `check` the findings of one of them.
+* `kiw_ventile` — every valve: position and target (0 % closed, 100 % open), moving or not, where the
+  position comes from (status address, travel-time estimate, restored), last change, *Invert position*.
+
+The tools only report what the integration already knows: they send no telegram, write nothing, and
+start neither a patch status check nor a rescan (`run_check` does that). Times are local, with a hint
+when a value may be outdated. On versions before 2026.12 the API is available to conversation agents
+only.
+
 ## Installation (HACS)
 
 This is a custom HACS repository. Click to add it to your Home Assistant:
