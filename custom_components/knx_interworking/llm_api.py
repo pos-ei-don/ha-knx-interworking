@@ -2,8 +2,10 @@
 
 Registered once per config entry as the LLM API ``knx_interworking``. Home
 Assistant 2026.12 and newer also serve every registered LLM API as its own MCP
-endpoint, ``/api/mcp/knx_interworking`` (admin users only), so an MCP client
-can use these tools directly.
+endpoint, ``/api/mcp/knx_interworking``, so an MCP client can use these tools
+directly. Where Home Assistant knows ``requires_admin`` (2026.11 on) the API is
+for admin users only; older versions do not have the field and get the API
+without it.
 
 Every tool only reads what the integration already knows. None of them sends a
 telegram, writes a file, starts a patch status check or rescans anything — a
@@ -21,7 +23,8 @@ used where present, so registering never fails on an older version.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, fields
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
@@ -29,11 +32,11 @@ import voluptuous as vol
 from homeassistant.const import __version__ as HA_VERSION
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.helpers import llm
+from homeassistant.helpers import llm, translation
 from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, FeatureState, Risk
+from .const import CONF_FEATURES, CONF_PATCH_AUTO_RESTORE, DOMAIN, FeatureState, Risk
 from .features._file_patch import (
     STATE_ANCHORS_GONE,
     STATE_APPLIED,
@@ -59,6 +62,7 @@ API_PROMPT = (
     "KNX integration). kiw_patches: which Home Assistant core patches are applied. "
     "kiw_diagnose: group address conflicts, undecodable telegrams, ETS project check, "
     "reserved bits, season bit. kiw_ventile: valves (position 0 % = closed, 100 % = open). "
+    "kiw_merkmale: every feature with its risk class, on/off, state and options, and safe mode. "
     "These tools cannot change anything. Times are local."
 )
 
@@ -95,6 +99,22 @@ _PATCH_GROUPS = {
     STATE_INCOMPATIBLE: "not_applicable",
     STATE_FILE_MISSING: "not_applicable",
 }
+
+# Risk classes, for the answer of kiw_merkmale (what switching a feature on means).
+RISK_CLASSES: dict[str, str] = {
+    Risk.READ_ONLY.value: "only reads; changes nothing",
+    Risk.BEHAVIOUR.value: "changes how Home Assistant behaves",
+    Risk.RUNTIME_PATCH.value: "changes Home Assistant code in memory while it runs (gone after a restart)",
+    Risk.BUS_WRITE.value: "sends telegrams on the KNX bus itself",
+    Risk.FILE_PATCH.value: "changes Home Assistant core files (in effect after a restart)",
+}
+
+# Option values that must never reach an assistant. No feature has one today; the guard is for the next one.
+_SECRET_OPTION = re.compile(r"pass(word|wd|phrase)|secret|token|api_?key|private_?key|credential", re.IGNORECASE)
+REDACTED = "<redacted>"
+
+# HA 2026.11+: llm.API.requires_admin. Older versions do not have the field, and passing it would fail there.
+SUPPORTS_REQUIRES_ADMIN = any(f.name == "requires_admin" for f in fields(llm.API))
 
 # A valve whose status address has been silent this long gets a hint (the actuator normally reports on change only,
 # so this is a hint, not an error).
@@ -178,17 +198,23 @@ def async_register(hass: HomeAssistant, entry: ConfigEntry) -> None:
     the integration still loads and says so in the log.
     """
     try:
-        unregister = llm.async_register_api(
-            hass, KnxInterworkingAPI(hass=hass, id=API_ID, name=API_NAME, entry=entry)
-        )
+        unregister = llm.async_register_api(hass, build_api(hass, entry))
     except Exception:
         _LOGGER.exception("Could not register the read-only LLM API '%s' — the integration works without it", API_ID)
         return
     entry.async_on_unload(unregister)
 
 
+def build_api(hass: HomeAssistant, entry: ConfigEntry, *, admin_field: bool | None = None) -> KnxInterworkingAPI:
+    """The API object: admin users only where Home Assistant knows ``requires_admin``, without the field elsewhere."""
+    if admin_field is None:
+        admin_field = SUPPORTS_REQUIRES_ADMIN
+    extra: dict[str, Any] = {"requires_admin": True} if admin_field else {}
+    return KnxInterworkingAPI(hass=hass, id=API_ID, name=API_NAME, entry=entry, **extra)
+
+
 def tools(entry: ConfigEntry) -> list[llm.Tool]:
-    """The three tools, bound to the entry."""
+    """The four tools, bound to the entry."""
 
     async def patches(hass: HomeAssistant, args: dict) -> dict:
         return await report_patches(hass, entry)
@@ -198,6 +224,9 @@ def tools(entry: ConfigEntry) -> list[llm.Tool]:
 
     async def valves(hass: HomeAssistant, args: dict) -> dict:
         return report_valves(hass, entry)
+
+    async def features(hass: HomeAssistant, args: dict) -> dict:
+        return await report_features(hass, entry)
 
     return [
         KiwTool(
@@ -221,6 +250,14 @@ def tools(entry: ConfigEntry) -> list[llm.Tool]:
             "where the position comes from (status address, travel-time estimate, restored), last change, "
             "invert setting, group addresses and travel times.",
             valves,
+        ),
+        KiwTool(
+            "kiw_merkmale",
+            "All features of KNX Interworking in the order of the options dialog: category, risk class (what "
+            "switching it on means), on or off (and whether safe mode forces it off), current state with its "
+            "detail, open repair issues, and the feature's own options. Also safe mode and patch_auto_restore. "
+            "Reports the stored state only; nothing is checked or rescanned.",
+            features,
         ),
     ]
 
@@ -384,3 +421,98 @@ def report_valves(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
     if not valves:
         result["note"] = "No valves configured (they are added in the integration with 'Add valve')."
     return result
+
+
+async def _option_labels(hass: HomeAssistant) -> dict[str, str]:
+    """Labels of the options dialog (feature switches and their fields) in Home Assistant's language.
+
+    Taken from the translations Home Assistant already has; empty if that fails (names are a convenience).
+    """
+    try:
+        strings = await translation.async_get_translations(hass, hass.config.language, "options", [DOMAIN])
+    except Exception:  # names are optional
+        _LOGGER.debug("Could not load the option labels", exc_info=True)
+        return {}
+    prefix = f"component.{DOMAIN}.options.step.init.sections."
+    labels: dict[str, str] = {}
+    for key, text in strings.items():
+        if key.startswith(prefix) and ".data." in key:
+            labels.setdefault(key.rpartition(".data.")[2], text)
+    return labels
+
+
+def _is_secret(key: str, sel: Any) -> bool:
+    """An option to hide: its name says so, or the dialog shows it as a password field."""
+    if _SECRET_OPTION.search(key):
+        return True
+    config = getattr(sel, "config", None)
+    return isinstance(config, dict) and str(config.get("type", "")).lower() == "password"
+
+
+def feature_options(feature_cls: type[Feature], options: Any) -> dict[str, Any]:
+    """The feature's own options as the dialog shows them (stored value, else default); secrets redacted."""
+    result: dict[str, Any] = {}
+    for marker, sel in feature_cls.options_schema(options).items():
+        key = str(marker.schema)
+        default = getattr(marker, "default", vol.UNDEFINED)
+        value = options[key] if key in options else (None if default is vol.UNDEFINED else default())
+        if _is_secret(key, sel):
+            value = REDACTED if value not in (None, "") else None
+        result[key] = value
+    return result
+
+
+async def report_features(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
+    """Every feature of the catalogue with its stored state and options. Starts nothing."""
+    from .features.catalog import FEATURE_CLASSES  # late: the catalogue imports every feature module
+
+    manager = _manager(entry)
+    if manager is None:
+        return _not_set_up()
+    labels = await _option_labels(hass)
+    options = entry.options
+    selected: dict[str, Any] = options.get(CONF_FEATURES) or {}
+    rows: list[dict[str, Any]] = []
+    counts: dict[str, int] = {}
+    for cls in FEATURE_CLASSES:
+        feature = manager.features.get(cls.key)
+        row: dict[str, Any] = {
+            "feature": cls.key,
+            "name": labels.get(cls.key) or getattr(cls, "title", None),
+            "category": cls.category.value,
+            "risk": cls.risk.value,
+        }
+        if feature is None:  # in the catalogue, but not set up (should not happen)
+            row["state"] = "not_set_up"
+        else:
+            chosen = bool(selected.get(cls.key, cls.default_enabled))
+            row["enabled"] = manager.wanted(cls.key)
+            row["selected_by_user"] = chosen
+            if chosen and not row["enabled"]:
+                row["forced_off_by_safe_mode"] = True
+            row["state"] = feature.state.value
+            row["detail"] = feature.detail or None
+            row["since"] = feature.evaluated_at
+            if issues := _issues_for(hass, entry, cls.key):
+                row["repair_issues"] = issues
+        try:
+            row["options"] = feature_options(cls, options)
+        except Exception as err:  # one odd option must not hide the rest
+            _LOGGER.exception("Options of %s could not be read", cls.key)
+            row["options"] = {"error": f"{type(err).__name__}: {err}"}
+        counts[row["state"]] = counts.get(row["state"], 0) + 1
+        rows.append(row)
+    return {
+        "generated_at": dt_util.now(),
+        "safe_mode": manager.safe_mode,
+        "patch_auto_restore": bool(options.get(CONF_PATCH_AUTO_RESTORE, False)),
+        "counts": counts,
+        "features": rows,
+        "risk_classes": RISK_CLASSES,
+        "note": (
+            "Safe mode switches off every feature whose risk is not read_only. 'enabled' is what applies, "
+            "'selected_by_user' the switch in the options. 'since' is when the feature was last brought up "
+            "(or found blocked). patch_auto_restore applies to every file_patch feature. Options are as stored "
+            "(or their default); secrets are never shown."
+        ),
+    }

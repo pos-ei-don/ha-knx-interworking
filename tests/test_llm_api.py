@@ -1,4 +1,4 @@
-"""Read-only LLM API (llm_api.py): registration and the three tools.
+"""Read-only LLM API (llm_api.py): registration, admin check and the four tools.
 
 Runs against the real setup of the integration with a stand-in for the KNX
 module, so registration, unload and the valve entities go through the same code
@@ -8,14 +8,17 @@ and counted — a tool call must never start one.
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from homeassistant.config_entries import ConfigSubentryData
-from homeassistant.core import HomeAssistant, State
-from homeassistant.helpers import llm
+from homeassistant.const import __version__ as HA_VERSION
+from homeassistant.core import Context, HomeAssistant, State
+from homeassistant.exceptions import Unauthorized
+from homeassistant.helpers import llm, translation
 from homeassistant.util import dt as dt_util
 try:  # HA 2026.12+: the test helpers ship as pytest-homeassistant
     from pytest_homeassistant.common import MockConfigEntry, mock_restore_cache
@@ -29,6 +32,10 @@ from xknx.telegram.apci import GroupValueWrite
 from custom_components.knx_interworking import llm_api
 from custom_components.knx_interworking.const import DOMAIN, FeatureState
 from custom_components.knx_interworking.features._file_patch import FilePatchFeature
+from custom_components.knx_interworking.features.catalog import FEATURE_CLASSES
+from custom_components.knx_interworking.features.season_bit import SeasonBitSender
+
+TOOLS = {"kiw_patches", "kiw_diagnose", "kiw_ventile", "kiw_merkmale"}
 
 MISCHER = {
     "name": "HK2 Mischer",
@@ -73,12 +80,34 @@ async def _setup(
     return entry
 
 
-def _ctx() -> llm.LLMContext:
-    return llm.LLMContext(platform="test", context=None, language="en", assistant="conversation", device_id=None)
+def _ctx(user_id: str | None = None) -> llm.LLMContext:
+    return llm.LLMContext(
+        platform="test",
+        context=Context(user_id=user_id) if user_id else None,
+        language="en",
+        assistant="conversation",
+        device_id=None,
+    )
+
+
+async def _user(hass: HomeAssistant, admin: bool = True) -> str:
+    """Id of a test user (created once per hass): an admin, or a plain user."""
+    key = f"kiw_test_user_{admin}"
+    if key not in hass.data:
+        user = await hass.auth.async_create_user(
+            f"kiw {'admin' if admin else 'user'}", group_ids=["system-admin" if admin else "system-users"]
+        )
+        assert user.is_admin is admin
+        hass.data[key] = user.id
+    return hass.data[key]
+
+
+async def _admin_ctx(hass: HomeAssistant) -> llm.LLMContext:
+    return _ctx(await _user(hass))
 
 
 async def _call(hass: HomeAssistant, tool: str, args: dict | None = None) -> tuple[dict, bool]:
-    api = await llm.async_get_api(hass, llm_api.API_ID, _ctx())
+    api = await llm.async_get_api(hass, llm_api.API_ID, await _admin_ctx(hass))
     result = await api.async_call_tool(llm.ToolInput(tool_name=tool, tool_args=args or {}))
     if hasattr(llm, "ToolResult") and isinstance(result, llm.ToolResult):
         return result.data, result.error
@@ -93,8 +122,8 @@ def _api_ids(hass: HomeAssistant) -> set[str]:
 async def test_registered_on_setup_and_removed_on_unload(hass: HomeAssistant, status_runs) -> None:
     entry = await _setup(hass)
     assert llm_api.API_ID in _api_ids(hass)
-    api = await llm.async_get_api(hass, llm_api.API_ID, _ctx())
-    assert {t.name for t in api.tools} == {"kiw_patches", "kiw_diagnose", "kiw_ventile"}
+    api = await llm.async_get_api(hass, llm_api.API_ID, await _admin_ctx(hass))
+    assert {t.name for t in api.tools} == TOOLS
     for tool in api.tools:
         assert tool.integration == DOMAIN
         if hasattr(llm, "ToolAnnotations"):
@@ -126,10 +155,54 @@ async def test_taken_api_id_does_not_break_setup(hass: HomeAssistant, status_run
 async def test_parameters_use_the_schema_library_of_this_ha(hass: HomeAssistant, status_runs) -> None:
     """The tool listing serialises parameters with HA's own library (voluptuous up to 2026.9, probatio after)."""
     entry = await _setup(hass)
-    api = await llm.async_get_api(hass, llm_api.API_ID, _ctx())
+    api = await llm.async_get_api(hass, llm_api.API_ID, await _admin_ctx(hass))
     for tool in api.tools:
         assert type(tool.parameters).__module__.partition(".")[0] == type(llm.Tool.parameters).__module__.partition(".")[0]
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+# --- requires_admin (HA 2026.11+) ----------------------------------------------------------------------------
+def _ha_at_least(major: int, minor: int) -> bool:
+    year, month = (int(x) for x in HA_VERSION.split(".")[:2])
+    return (year, month) >= (major, minor)
+
+
+def test_admin_switch_matches_this_home_assistant() -> None:
+    """The field exists from 2026.11 on; the switch must see exactly that (not more, not less)."""
+    has_field = "requires_admin" in {f.name for f in dataclasses.fields(llm.API)}
+    assert llm_api.SUPPORTS_REQUIRES_ADMIN is has_field
+    assert has_field is _ha_at_least(2026, 11)
+
+
+async def test_admin_only_where_supported(hass: HomeAssistant, status_runs) -> None:
+    entry = await _setup(hass)
+    registered = next(api for api in llm.async_get_apis(hass) if api.id == llm_api.API_ID)
+    admin = await llm.async_get_api(hass, llm_api.API_ID, await _admin_ctx(hass))
+    assert {t.name for t in admin.tools} == TOOLS
+    plain = _ctx(await _user(hass, admin=False))
+    if llm_api.SUPPORTS_REQUIRES_ADMIN:
+        assert registered.requires_admin is True
+        for ctx in (plain, _ctx(None)):  # a plain user, and a call without any user (e.g. a satellite)
+            with pytest.raises(Unauthorized):
+                await llm.async_get_api(hass, llm_api.API_ID, ctx)
+    else:
+        assert not hasattr(registered, "requires_admin")
+        api = await llm.async_get_api(hass, llm_api.API_ID, plain)  # no check on this version
+        assert {t.name for t in api.tools} == TOOLS
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_build_api_version_switch(hass: HomeAssistant) -> None:
+    """Both branches of the switch, on whichever version runs: without the field always works; with it only 2026.11+."""
+    without = llm_api.build_api(hass, None, admin_field=False)
+    assert getattr(without, "requires_admin", False) is False
+    if llm_api.SUPPORTS_REQUIRES_ADMIN:
+        assert llm_api.build_api(hass, None, admin_field=True).requires_admin is True
+        assert llm_api.build_api(hass, None).requires_admin is True
+    else:
+        with pytest.raises(TypeError):  # why the switch exists: the old dataclass rejects the keyword
+            llm_api.build_api(hass, None, admin_field=True)
+        assert not hasattr(llm_api.build_api(hass, None), "requires_admin")
 
 
 # --- kiw_patches ------------------------------------------------------------------------------------------
@@ -305,6 +378,134 @@ async def test_valve_without_status_address_is_estimated(hass: HomeAssistant, st
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
+# --- kiw_merkmale -----------------------------------------------------------------------------------------
+async def test_features_defaults(hass: HomeAssistant, status_runs) -> None:
+    entry = await _setup(hass)
+    data, error = await _call(hass, "kiw_merkmale")
+    assert not error
+    assert status_runs["calls"] == 0
+    assert [r["feature"] for r in data["features"]] == [cls.key for cls in FEATURE_CLASSES]
+    assert data["counts"] == {"disabled": len(FEATURE_CLASSES)}
+    assert data["safe_mode"] is False and data["patch_auto_restore"] is False
+    assert set(data["risk_classes"]) >= {r["risk"] for r in data["features"]}
+    rows = {r["feature"]: r for r in data["features"]}
+    season = rows["season_bit"]
+    assert season["name"] == "Publish the summer/winter bit with the time server"
+    assert season["category"] == "interworking" and season["risk"] == "bus_write"
+    assert season["enabled"] is False and season["selected_by_user"] is False
+    assert "forced_off_by_safe_mode" not in season
+    assert season["state"] == "disabled" and season["detail"] is None and season["since"] is None
+    assert season["options"] == {"season_ga": "", "season_source_ga": "", "season_invert": False}
+    assert rows["diag_decode_errors"]["risk"] == "read_only" and rows["diag_decode_errors"]["options"] == {}
+    assert rows["patch_climate_status_text"]["options"] == {"patch_auto_restore": False}
+    assert rows["climate_command_delay"]["options"]["ccd_delay_ms"] is not None  # default shown
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_features_safe_mode_and_options(hass: HomeAssistant, status_runs) -> None:
+    status_runs["words"] = {"knx_status_text_patch.py": "partial"}
+    options = {
+        "safe_mode": True,
+        "patch_auto_restore": False,
+        "season_ga": "0/0/3",
+        "preset_name_comfort": "Komfort",
+        "features": {"season_bit": True, "diag_decode_errors": True, "patch_climate_status_text": True},
+    }
+    entry = await _setup(hass, options=options)
+    runs = status_runs["calls"]
+    data, error = await _call(hass, "kiw_merkmale")
+    assert not error
+    assert status_runs["calls"] == runs, "a tool call must not start a status check"
+    assert data["safe_mode"] is True
+    rows = {r["feature"]: r for r in data["features"]}
+    season = rows["season_bit"]
+    assert season["selected_by_user"] is True and season["enabled"] is False
+    assert season["forced_off_by_safe_mode"] is True and season["state"] == "disabled"
+    assert season["options"]["season_ga"] == "0/0/3"
+    patch = rows["patch_climate_status_text"]
+    assert patch["forced_off_by_safe_mode"] is True  # file patches are not read-only either
+    decode = rows["diag_decode_errors"]  # read-only: safe mode leaves it on
+    assert decode["enabled"] is True and "forced_off_by_safe_mode" not in decode
+    assert decode["state"] in ("active", "degraded", "blocked")
+    assert dt_util.parse_datetime(decode["since"]).utcoffset() is not None
+    assert rows["patch_climate_preset_names"]["options"]["preset_name_comfort"] == "Komfort"
+    assert sum(data["counts"].values()) == len(FEATURE_CLASSES)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_features_blocked_patch_reports_detail_and_issue(hass: HomeAssistant, status_runs) -> None:
+    status_runs["words"] = {"knx_climate_restore_patch.py": "partial"}
+    entry = await _setup(hass, options={"features": {"patch_climate_restore_state": True}})
+    data, _ = await _call(hass, "kiw_merkmale")
+    row = next(r for r in data["features"] if r["feature"] == "patch_climate_restore_state")
+    assert row["state"] == "blocked" and row["enabled"] is True
+    assert "Automatic write-back is switched off" in row["detail"]
+    assert row["repair_issues"] == ["feature_blocked"]
+    assert data["counts"]["blocked"] == 1
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_features_secrets_are_never_shown(hass: HomeAssistant, status_runs, monkeypatch) -> None:
+    from homeassistant.helpers import selector
+
+    original = SeasonBitSender.options_schema.__func__
+    password = selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD))
+
+    def with_secrets(cls, options):
+        fields = dict(original(cls, options))
+        fields[vol_optional("api_token", options)] = selector.TextSelector()
+        fields[vol_optional("login", options)] = password  # name harmless, but a password field
+        fields[vol_optional("client_secret", options)] = selector.TextSelector()  # set to "" = not set
+        fields[vol_optional("token_bucket", options, "")] = selector.TextSelector()  # stored nowhere, empty default
+        return fields
+
+    monkeypatch.setattr(SeasonBitSender, "options_schema", classmethod(with_secrets))
+    entry = await _setup(hass, options={"features": {}, "api_token": "abc123", "login": "hunter2", "client_secret": ""})
+    data, error = await _call(hass, "kiw_merkmale")
+    assert not error
+    opts = next(r for r in data["features"] if r["feature"] == "season_bit")["options"]
+    assert opts["api_token"] == llm_api.REDACTED and opts["login"] == llm_api.REDACTED
+    assert opts["client_secret"] is None and opts["token_bucket"] is None
+    assert opts["season_ga"] == ""  # ordinary options untouched
+    assert "abc123" not in repr(data) and "hunter2" not in repr(data)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+def vol_optional(key: str, options: dict, default: Any = None) -> Any:
+    import voluptuous as vol
+
+    if key in options or default is not None:
+        return vol.Optional(key, default=options.get(key, default))
+    return vol.Optional(key)  # no default at all: reported as None when not stored
+
+
+async def test_features_broken_option_schema_and_missing_labels(
+    hass: HomeAssistant, status_runs, monkeypatch
+) -> None:
+    def broken(cls, options):
+        raise RuntimeError("schema exploded")
+
+    async def no_translations(*args, **kwargs):
+        raise OSError("translations unreadable")
+
+    monkeypatch.setattr(SeasonBitSender, "options_schema", classmethod(broken))
+    entry = await _setup(hass)
+    monkeypatch.setattr(translation, "async_get_translations", no_translations)
+    data, error = await _call(hass, "kiw_merkmale")
+    assert not error
+    rows = {r["feature"]: r for r in data["features"]}
+    assert rows["season_bit"]["options"] == {"error": "RuntimeError: schema exploded"}
+    assert rows["season_bit"]["name"] is None  # no label, no title
+    assert rows["patch_climate_status_text"]["name"] == "Climate status-text"  # falls back to the patch title
+    assert rows["climate_command_delay"]["options"]  # the others are unaffected
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_features_not_set_up(hass: HomeAssistant) -> None:
+    entry = SimpleNamespace(runtime_data=None, options={}, entry_id="x")
+    assert "not set up" in (await llm_api.report_features(hass, entry))["error"]
+
+
 # --- MCP (HA 2026.12+: /api/mcp/<api id>) -------------------------------------------------------------------
 async def test_mcp_lists_all_tools_also_in_read_only_mode(hass: HomeAssistant, status_runs) -> None:
     """The MCP server serialises each tool and, in read-only mode, keeps only tools annotated read-only."""
@@ -312,11 +513,12 @@ async def test_mcp_lists_all_tools_also_in_read_only_mode(hass: HomeAssistant, s
     if not hasattr(mcp, "_format_tool") or not hasattr(mcp, "async_get_api_instance"):
         pytest.skip("this Home Assistant has no per-API MCP server")
     entry = await _setup(hass)
-    api = await mcp.async_get_api_instance(hass, llm_api.API_ID, _ctx(), True)
-    assert {t.name for t in api.tools} == {"kiw_patches", "kiw_diagnose", "kiw_ventile"}
+    api = await mcp.async_get_api_instance(hass, llm_api.API_ID, await _admin_ctx(hass), True)
+    assert {t.name for t in api.tools} == TOOLS
     listed = {t.name: t for t in (mcp._format_tool(tool, api.custom_serializer) for tool in api.tools)}
     assert listed["kiw_diagnose"].input_schema["properties"]["check"]["enum"] == list(llm_api.DIAGNOSTICS)
     assert "required" not in listed["kiw_diagnose"].input_schema
     assert listed["kiw_patches"].input_schema["properties"] == {}
+    assert listed["kiw_merkmale"].input_schema["properties"] == {}
     assert all(t.annotations.read_only_hint and not t.annotations.destructive_hint for t in listed.values())
     assert await hass.config_entries.async_unload(entry.entry_id)

@@ -94,7 +94,7 @@ the same.
 **For assistants (LLM API / MCP)** — the integration registers a **read-only** LLM API,
 *KNX Interworking* (`knx_interworking`). Select it in a conversation agent, or — from Home Assistant
 2026.12 on — connect an MCP client to its own endpoint **`/api/mcp/knx_interworking`** (admin users
-only; needs the *Model Context Protocol Server* integration). Three tools:
+only; needs the *Model Context Protocol Server* integration). Four tools:
 
 * `kiw_patches` — each core patch: applied / partial / missing / not applicable / disabled, the reason
   when it is not applied, restart pending, time of the last status check; plus the versions of the
@@ -103,11 +103,15 @@ only; needs the *Model Context Protocol Server* integration). Three tools:
   project check, reserved bits, season bit); with `check` the findings of one of them.
 * `kiw_ventile` — every valve: position and target (0 % closed, 100 % open), moving or not, where the
   position comes from (status address, travel-time estimate, restored), last change, *Invert position*.
+* `kiw_merkmale` — every feature in the order of the options dialog: category, risk class, on or off
+  (and whether safe mode forces it off), state and detail, open repair issues, and its own options
+  (secrets are never shown); plus safe mode and *Restore missing patches automatically*.
 
 The tools only report what the integration already knows: they send no telegram, write nothing, and
 start neither a patch status check nor a rescan (`run_check` does that). Times are local, with a hint
 when a value may be outdated. On versions before 2026.12 the API is available to conversation agents
-only.
+only. From Home Assistant 2026.11 on the API itself is for admin users only (`requires_admin`); older
+versions do not know that setting and offer it without the check.
 
 ## Installation (HACS)
 

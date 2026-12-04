@@ -12,9 +12,12 @@
     check, reserved bits, season bit), and the findings of one of them on request.
   - `kiw_ventile` — the valves: position, target, moving or not, where the position comes from, last change,
     *Invert position*.
+  - `kiw_merkmale` — every feature with its risk class, on or off, state and own options (no secrets), plus safe
+    mode and `patch_auto_restore`.
 
   The tools only read what the integration already knows. They send no telegram, change nothing, and do not start
   a patch check or a rescan.
+  The API is for admin users only where Home Assistant supports that (2026.11 on); older versions register it without.
 
 ## 0.10.4 — 2026-12-04
 
