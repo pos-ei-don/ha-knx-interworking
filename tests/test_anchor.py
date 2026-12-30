@@ -7,6 +7,7 @@ No Home Assistant needed: ``patches/_anchor.py`` is plain Python.
 
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -15,6 +16,7 @@ sys.path.insert(
 )
 
 import _anchor  # noqa: E402
+import pytest  # noqa: E402
 
 SCHEMA_VOL = '''import voluptuous as vol
 
@@ -142,3 +144,34 @@ def test_safety_check_ignores_names_that_were_already_unresolved() -> None:
 def test_safety_check_reports_syntax_errors() -> None:
     problems = _anchor.check_source("m.py", "a = 1\n", "a = (1\n")
     assert problems and "does not compile" in problems[0]
+
+
+@pytest.mark.parametrize(
+    ("returncode", "stdout", "stderr", "expected"),
+    [
+        (0, "OK\n", "", True),
+        # 2027.1: cryptography 51 warns while acme (via hass_nabucasa) is imported
+        (0, "OK\n", "x.py:80: CryptographyDeprecationWarning: DSA is deprecated\n", True),
+        (0, "SKIP\n", "some warning\n", None),
+        (1, "", "ImportError: cannot import name 'ATTR_POSITION'\n", False),
+        # a word on stderr is no success
+        (0, "", "OK\n", False),
+    ],
+)
+def test_import_probe_reads_only_stdout(
+    monkeypatch: pytest.MonkeyPatch,
+    returncode: int,
+    stdout: str,
+    stderr: str,
+    expected: bool | None,
+) -> None:
+    """Warnings of third-party packages must not take a working patch back."""
+    monkeypatch.setattr(
+        _anchor.subprocess,
+        "run",
+        lambda *_a, **_k: subprocess.CompletedProcess([], returncode, stdout, stderr),
+    )
+    ok, message = _anchor.import_probe(Path("."), ["cover.py"])
+    assert ok is expected
+    if expected is False:
+        assert (stderr or stdout).strip() in message

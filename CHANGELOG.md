@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.6 — Unreleased — DRAFT
+
+- **Works with Home Assistant 2027.1** (tested with 2027.1.0b0). Install this version before you update Home
+  Assistant: with 0.10.5, thermostats that have a status text address do not load on 2027.1, and covers no longer send
+  their calculated position.
+- **"Actively send the calculated position" (cover) fits 2027.1.** Home Assistant now remembers what started a cover
+  movement. Sending the position does not change that: the logbook still names the switch, person or automation.
+- **A warning from another package no longer takes a working patch back.** After writing a patch, the integration checks
+  that Home Assistant can still load the changed files. On 2027.1 a package used by Home Assistant prints a deprecation
+  warning during this check, and it was counted as a failure. Now only the result of the check counts.
+- Nothing changes on 2026.12: the patched files are identical to those of 0.10.5.
+
 ## 0.10.5 — 2026-12-04
 
 - **New: a read-only LLM API for assistants.** KNX Interworking registers the LLM API *KNX Interworking*
