@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.10.6 — Unreleased — DRAFT
+## 0.10.6 — 2026-12-30
 
 - **Works with Home Assistant 2027.1** (tested with 2027.1.0b0). Install this version before you update Home
   Assistant: with 0.10.5, thermostats that have a status text address do not load on 2027.1, and covers no longer send
