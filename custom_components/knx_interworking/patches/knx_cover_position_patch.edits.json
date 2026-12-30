@@ -1,18 +1,45 @@
 {
   "const.py": [
     [
-      "    INVERT_UPDOWN: Final = \"invert_updown\"\n    INVERT_POSITION: Final = \"invert_position\"\n    INVERT_ANGLE: Final = \"invert_angle\"\n\n\nclass ClimateConf:\n",
-      "    INVERT_UPDOWN: Final = \"invert_updown\"\n    INVERT_POSITION: Final = \"invert_position\"\n    INVERT_ANGLE: Final = \"invert_angle\"\n    POSITION_STATE_SEND: Final = \"position_state_send\"\n\n\nclass ClimateConf:\n"
+      {
+        "requires": [
+          "OPEN_TILT_POSITION"
+        ],
+        "old": "    INVERT_UPDOWN: Final = \"invert_updown\"\n    INVERT_POSITION: Final = \"invert_position\"\n    INVERT_ANGLE: Final = \"invert_angle\"\n    OPEN_TILT_POSITION: Final = \"open_tilt_position\"\n\n\nclass ClimateConf:\n",
+        "new": "    INVERT_UPDOWN: Final = \"invert_updown\"\n    INVERT_POSITION: Final = \"invert_position\"\n    INVERT_ANGLE: Final = \"invert_angle\"\n    POSITION_STATE_SEND: Final = \"position_state_send\"\n    OPEN_TILT_POSITION: Final = \"open_tilt_position\"\n\n\nclass ClimateConf:\n"
+      },
+      [
+        "    INVERT_UPDOWN: Final = \"invert_updown\"\n    INVERT_POSITION: Final = \"invert_position\"\n    INVERT_ANGLE: Final = \"invert_angle\"\n\n\nclass ClimateConf:\n",
+        "    INVERT_UPDOWN: Final = \"invert_updown\"\n    INVERT_POSITION: Final = \"invert_position\"\n    INVERT_ANGLE: Final = \"invert_angle\"\n    POSITION_STATE_SEND: Final = \"position_state_send\"\n\n\nclass ClimateConf:\n"
+      ]
     ]
   ],
   "cover.py": [
     [
-      "from typing import Any, override\n\nfrom xknx import XKNX\nfrom xknx.devices import Cover as XknxCover\n\nfrom homeassistant import config_entries\nfrom homeassistant.components.cover import (\n",
-      "from typing import Any, override\n\nfrom xknx import XKNX\nfrom xknx.devices import (\n    Cover as XknxCover,\n    Device as XknxDevice,\n    ExposeSensor as XknxExposeSensor,\n)\n\nfrom homeassistant import config_entries\nfrom homeassistant.components.cover import (\n"
+      {
+        "requires": [
+          "from xknx.telegram import Telegram"
+        ],
+        "old": "from typing import Any, override\n\nfrom xknx import XKNX\nfrom xknx.devices import Cover as XknxCover\nfrom xknx.telegram import Telegram\n\nfrom homeassistant import config_entries\nfrom homeassistant.components.cover import (\n",
+        "new": "from typing import Any, override\n\nfrom xknx import XKNX\nfrom xknx.devices import (\n    Cover as XknxCover,\n    Device as XknxDevice,\n    ExposeSensor as XknxExposeSensor,\n)\nfrom xknx.telegram import Telegram\n\nfrom homeassistant import config_entries\nfrom homeassistant.components.cover import (\n"
+      },
+      [
+        "from typing import Any, override\n\nfrom xknx import XKNX\nfrom xknx.devices import Cover as XknxCover\n\nfrom homeassistant import config_entries\nfrom homeassistant.components.cover import (\n",
+        "from typing import Any, override\n\nfrom xknx import XKNX\nfrom xknx.devices import (\n    Cover as XknxCover,\n    Device as XknxDevice,\n    ExposeSensor as XknxExposeSensor,\n)\n\nfrom homeassistant import config_entries\nfrom homeassistant.components.cover import (\n"
+      ]
     ],
     [
-      "        async_add_entities(entities)\n\n\nclass _KnxCover(CoverEntity, RestoreEntity):\n    \"\"\"Representation of a KNX cover.\"\"\"\n\n    _device: XknxCover\n\n    def init_base(self) -> None:\n        \"\"\"Initialize common attributes - may be based on xknx device instance.\"\"\"\n",
-      "        async_add_entities(entities)\n\n\n# Minimum time between two position telegrams while travelling. Without it every\n# travel calculator update would be sent - about one telegram per second per cover.\nPOSITION_SEND_COOLDOWN = 2.0\n\n\ndef _first_ga(group_addresses: str | list[str]) -> str:\n    \"\"\"Return one group address - the YAML validator yields a list.\n\n    Only the first entry is used: a display value has exactly one sender, so\n    passive addresses make no sense here.\n    \"\"\"\n    if isinstance(group_addresses, list):\n        return group_addresses[0]\n    return group_addresses\n\n\ndef _create_position_publisher(\n    xknx: XKNX, name: str, group_address: Any, cooldown: float\n) -> XknxExposeSensor:\n    \"\"\"Return an xknx device publishing the calculated position to the bus.\n\n    Used when no actuator reports the position: then the travel calculator is the\n    only source and displays have no other way to learn it. The caller must not\n    register the same address as position_state - Home Assistant would read its\n    own telegram back as actuator feedback and rewind the travel calculator.\n    \"\"\"\n    return XknxExposeSensor(\n        xknx,\n        name=f\"{name} Position\",\n        group_address=group_address,\n        value_type=\"percent\",\n        cooldown=cooldown,\n        respond_to_read=True,\n    )\n\n\nclass _KnxCover(CoverEntity, RestoreEntity):\n    \"\"\"Representation of a KNX cover.\"\"\"\n\n    _device: XknxCover\n    _position_publisher: XknxExposeSensor | None = None\n    _published_position: int | None = None\n\n    def init_base(self) -> None:\n        \"\"\"Initialize common attributes - may be based on xknx device instance.\"\"\"\n"
+      {
+        "requires": [
+          "_KnxActorEntity"
+        ],
+        "old": "        async_add_entities(entities)\n\n\nclass _KnxCover(CoverEntity, RestoreEntity, _KnxActorEntity):\n    \"\"\"Representation of a KNX cover.\"\"\"\n\n    _device: XknxCover\n    _attr_open_tilt_position: int\n    _attr_closed_tilt_positions: list[int]\n",
+        "new": "        async_add_entities(entities)\n\n\n# Minimum time between two position telegrams while travelling. Without it every\n# travel calculator update would be sent - about one telegram per second per cover.\nPOSITION_SEND_COOLDOWN = 2.0\n\n\ndef _first_ga(group_addresses: str | list[str]) -> str:\n    \"\"\"Return one group address - the YAML validator yields a list.\n\n    Only the first entry is used: a display value has exactly one sender, so\n    passive addresses make no sense here.\n    \"\"\"\n    if isinstance(group_addresses, list):\n        return group_addresses[0]\n    return group_addresses\n\n\ndef _create_position_publisher(\n    xknx: XKNX, name: str, group_address: Any, cooldown: float\n) -> XknxExposeSensor:\n    \"\"\"Return an xknx device publishing the calculated position to the bus.\n\n    Used when no actuator reports the position: then the travel calculator is the\n    only source and displays have no other way to learn it. The caller must not\n    register the same address as position_state - Home Assistant would read its\n    own telegram back as actuator feedback and rewind the travel calculator.\n    \"\"\"\n    return XknxExposeSensor(\n        xknx,\n        name=f\"{name} Position\",\n        group_address=group_address,\n        value_type=\"percent\",\n        cooldown=cooldown,\n        respond_to_read=True,\n    )\n\n\nclass _KnxCover(CoverEntity, RestoreEntity, _KnxActorEntity):\n    \"\"\"Representation of a KNX cover.\"\"\"\n\n    _device: XknxCover\n    _position_publisher: XknxExposeSensor | None = None\n    _published_position: int | None = None\n    _attr_open_tilt_position: int\n    _attr_closed_tilt_positions: list[int]\n"
+      },
+      [
+        "        async_add_entities(entities)\n\n\nclass _KnxCover(CoverEntity, RestoreEntity):\n    \"\"\"Representation of a KNX cover.\"\"\"\n\n    _device: XknxCover\n\n    def init_base(self) -> None:\n        \"\"\"Initialize common attributes - may be based on xknx device instance.\"\"\"\n",
+        "        async_add_entities(entities)\n\n\n# Minimum time between two position telegrams while travelling. Without it every\n# travel calculator update would be sent - about one telegram per second per cover.\nPOSITION_SEND_COOLDOWN = 2.0\n\n\ndef _first_ga(group_addresses: str | list[str]) -> str:\n    \"\"\"Return one group address - the YAML validator yields a list.\n\n    Only the first entry is used: a display value has exactly one sender, so\n    passive addresses make no sense here.\n    \"\"\"\n    if isinstance(group_addresses, list):\n        return group_addresses[0]\n    return group_addresses\n\n\ndef _create_position_publisher(\n    xknx: XKNX, name: str, group_address: Any, cooldown: float\n) -> XknxExposeSensor:\n    \"\"\"Return an xknx device publishing the calculated position to the bus.\n\n    Used when no actuator reports the position: then the travel calculator is the\n    only source and displays have no other way to learn it. The caller must not\n    register the same address as position_state - Home Assistant would read its\n    own telegram back as actuator feedback and rewind the travel calculator.\n    \"\"\"\n    return XknxExposeSensor(\n        xknx,\n        name=f\"{name} Position\",\n        group_address=group_address,\n        value_type=\"percent\",\n        cooldown=cooldown,\n        respond_to_read=True,\n    )\n\n\nclass _KnxCover(CoverEntity, RestoreEntity):\n    \"\"\"Representation of a KNX cover.\"\"\"\n\n    _device: XknxCover\n    _position_publisher: XknxExposeSensor | None = None\n    _published_position: int | None = None\n\n    def init_base(self) -> None:\n        \"\"\"Initialize common attributes - may be based on xknx device instance.\"\"\"\n"
+      ]
     ],
     [
       "        response arrives; for non-readable ones it is the only source of state.\n        \"\"\"\n        await super().async_added_to_hass()\n        if (last_state := await self.async_get_last_state()) is None or (\n            last_state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE)\n        ):\n",
@@ -27,8 +54,17 @@
       "            group_address_long=config.get(CoverSchema.CONF_MOVE_LONG_ADDRESS),\n            group_address_short=config.get(CoverSchema.CONF_MOVE_SHORT_ADDRESS),\n            group_address_stop=config.get(CoverSchema.CONF_STOP_ADDRESS),\n            group_address_position_state=(\n                None\n                if config[CoverConf.POSITION_STATE_SEND]\n                else config.get(CoverSchema.CONF_POSITION_STATE_ADDRESS)\n            ),\n            group_address_angle=config.get(CoverSchema.CONF_ANGLE_ADDRESS),\n            group_address_angle_state=config.get(CoverSchema.CONF_ANGLE_STATE_ADDRESS),\n"
     ],
     [
-      "            entity_config=config,\n        )\n        self.init_base()\n        if custom_device_class := config.get(CONF_DEVICE_CLASS):\n            self._attr_device_class = custom_device_class\n\n",
-      "            entity_config=config,\n        )\n        self.init_base()\n        if config[CoverConf.POSITION_STATE_SEND] and (\n            state_ga := config.get(CoverSchema.CONF_POSITION_STATE_ADDRESS)\n        ):\n            self._position_publisher = _create_position_publisher(\n                knx_module.xknx,\n                name=config[CONF_NAME],\n                group_address=_first_ga(state_ga),\n                cooldown=POSITION_SEND_COOLDOWN,\n            )\n        if custom_device_class := config.get(CONF_DEVICE_CLASS):\n            self._attr_device_class = custom_device_class\n\n"
+      {
+        "requires": [
+          "config[CoverConf.OPEN_TILT_POSITION]"
+        ],
+        "old": "            entity_config=config,\n        )\n        self.init_base(config[CoverConf.OPEN_TILT_POSITION])\n        if custom_device_class := config.get(CONF_DEVICE_CLASS):\n            self._attr_device_class = custom_device_class\n\n",
+        "new": "            entity_config=config,\n        )\n        self.init_base(config[CoverConf.OPEN_TILT_POSITION])\n        if config[CoverConf.POSITION_STATE_SEND] and (\n            state_ga := config.get(CoverSchema.CONF_POSITION_STATE_ADDRESS)\n        ):\n            self._position_publisher = _create_position_publisher(\n                knx_module.xknx,\n                name=config[CONF_NAME],\n                group_address=_first_ga(state_ga),\n                cooldown=POSITION_SEND_COOLDOWN,\n            )\n        if custom_device_class := config.get(CONF_DEVICE_CLASS):\n            self._attr_device_class = custom_device_class\n\n"
+      },
+      [
+        "            entity_config=config,\n        )\n        self.init_base()\n        if custom_device_class := config.get(CONF_DEVICE_CLASS):\n            self._attr_device_class = custom_device_class\n\n",
+        "            entity_config=config,\n        )\n        self.init_base()\n        if config[CoverConf.POSITION_STATE_SEND] and (\n            state_ga := config.get(CoverSchema.CONF_POSITION_STATE_ADDRESS)\n        ):\n            self._position_publisher = _create_position_publisher(\n                knx_module.xknx,\n                name=config[CONF_NAME],\n                group_address=_first_ga(state_ga),\n                cooldown=POSITION_SEND_COOLDOWN,\n            )\n        if custom_device_class := config.get(CONF_DEVICE_CLASS):\n            self._attr_device_class = custom_device_class\n\n"
+      ]
     ],
     [
       {
@@ -47,6 +83,13 @@
       }
     ],
     [
+      {
+        "requires": [
+          "config.knx.open_tilt_position"
+        ],
+        "old": "        self._device = _create_ui_cover(knx_module.xknx, config.knx, config.entity.name)\n        self.init_base(config.knx.open_tilt_position)\n",
+        "new": "        self._device = _create_ui_cover(knx_module.xknx, config.knx, config.entity.name)\n        if (\n            config.knx.position_state_send\n            and config.knx.ga_position_state is not None\n            and config.knx.ga_position_state.state is not None\n        ):\n            self._position_publisher = _create_position_publisher(\n                knx_module.xknx,\n                name=config.entity.name or unique_id,\n                group_address=config.knx.ga_position_state.state,\n                cooldown=POSITION_SEND_COOLDOWN,\n            )\n        self.init_base(config.knx.open_tilt_position)\n"
+      },
       {
         "requires": [
           "config.knx, config.entity.name"

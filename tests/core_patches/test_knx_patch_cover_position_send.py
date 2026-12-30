@@ -4,24 +4,31 @@ Run against a Home Assistant core checkout the patch was applied to - see
 README.md in this directory. Copied next to tests/components/knx/test_cover.py.
 """
 
+from datetime import timedelta
 import logging
 from unittest.mock import patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 
 from homeassistant.components.cover import ATTR_CURRENT_POSITION, CoverState
 from homeassistant.components.knx.const import CoverConf
 from homeassistant.components.knx.schema import CoverSchema
 from homeassistant.const import CONF_NAME, Platform
-from homeassistant.core import HomeAssistant, State
+from homeassistant.core import Context, HomeAssistant, State
 
 from . import KnxEntityGenerator
 from .conftest import KNXTestKit
 
 try:  # HA >= 2026.11: test helpers moved into the pytest_homeassistant package
-    from pytest_homeassistant.common import mock_restore_cache
+    from pytest_homeassistant.common import async_fire_time_changed, mock_restore_cache
 except ImportError:  # HA <= 2026.10
-    from tests.common import mock_restore_cache
+    from tests.common import async_fire_time_changed, mock_restore_cache
+
+try:  # HA >= 2027.1: state changes and telegrams carry their cause
+    from homeassistant.components.knx.telegrams import KnxTelegramContext
+except ImportError:
+    KnxTelegramContext = None
 
 
 async def test_cover_position_state_send(hass: HomeAssistant, knx: KNXTestKit) -> None:
@@ -193,4 +200,64 @@ async def test_cover_position_state_send_while_travelling(
     # standing still does not publish again
     device.after_update()
     await hass.async_block_till_done()
+    await knx.assert_no_telegram()
+
+
+@pytest.mark.skipif(KnxTelegramContext is None, reason="telegram context is new in 2027.1")
+@pytest.mark.parametrize("by_service", [True, False], ids=["service", "bus"])
+async def test_cover_position_state_send_keeps_the_cause(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    freezer: FrozenDateTimeFactory,
+    by_service: bool,
+) -> None:
+    """Test publishing during a travel does not replace the cause of the movement.
+
+    The published telegram is a consequence of the travel. The cover must keep the
+    context of the service call (or of the wall switch) that started it.
+    """
+    mock_restore_cache(
+        hass,
+        (State("cover.test", CoverState.OPEN, {ATTR_CURRENT_POSITION: 100}),),
+    )
+    with patch("homeassistant.components.knx.cover.POSITION_SEND_COOLDOWN", 0):
+        await knx.setup_integration(
+            {
+                CoverSchema.PLATFORM: {
+                    CONF_NAME: "test",
+                    CoverSchema.CONF_MOVE_LONG_ADDRESS: "1/0/0",
+                    CoverSchema.CONF_POSITION_STATE_ADDRESS: "1/0/2",
+                    CoverConf.POSITION_STATE_SEND: True,
+                    CoverConf.TRAVELLING_TIME_UP: 10,
+                    CoverConf.TRAVELLING_TIME_DOWN: 10,
+                }
+            }
+        )
+    await knx.assert_write("1/0/2", (0x00,))
+
+    if by_service:
+        cause = Context()
+        await hass.services.async_call(
+            "cover",
+            "close_cover",
+            {"entity_id": "cover.test"},
+            blocking=True,
+            context=cause,
+        )
+        await knx.assert_write("1/0/0", True)
+    else:
+        await knx.receive_write("1/0/0", True, source="1.1.24")
+        cause = hass.states.get("cover.test").context
+        assert isinstance(cause, KnxTelegramContext)
+
+    # 10 s for the full way: 10 % per second, sent in KNX values (255 = closed)
+    for second, payload in enumerate((0x1A, 0x33, 0x4C, 0x66, 0x80), start=1):
+        freezer.tick(timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        await knx.assert_write("1/0/2", (payload,))
+        state = hass.states.get("cover.test")
+        assert state.state == CoverState.CLOSING
+        assert state.attributes[ATTR_CURRENT_POSITION] == 100 - 10 * second
+        assert state.context is cause
     await knx.assert_no_telegram()

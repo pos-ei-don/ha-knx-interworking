@@ -23,7 +23,19 @@ Expected on 2026.11 as well: `test_config_store.py::test_typed_config_storage_ro
 `[climate_setpoint_shift]` — the stored form now includes the added fields (`position_state_send: false`,
 `ga_status_text: null`), which the hard-coded expectation does not know.
 
-Last run (2026-12-01, all four patches applied, Python 3.14):
+Last run (2026-12-30, all four patches applied, Python 3.14):
+- Home Assistant 2027.1.0b0 — KNX suite plus the tests of this repository: 1413 passed, 4 expected differences (schema
+  snapshots `[cover]` and `[climate]`, storage round trip `[cover]`, `test_suggestions_for_other_channels`). Reverting
+  restores the core files byte for byte.
+- Needed for 2027.1: variants for `const.py` hunk 0 and `cover.py` hunks 0, 1, 5 and 7 (`_KnxActorEntity`,
+  `open_tilt_position`), and an import probe that only reads stdout (`cryptography` 51 warns on stderr).
+- `test_cover_position_state_send_keeps_the_cause` checks that publishing does not replace the telegram context that
+  2027.1 keeps for a travel. It is skipped on older versions.
+- The checkout needs `pip install --no-deps ./packages/pytest-homeassistant` and
+  `python -m script.translations develop --all`, otherwise hundreds of tests fail for other reasons.
+- Home Assistant 2026.12.4 — not run again; the patched files are identical to those written by 0.10.5.
+
+Earlier run (2026-12-01, all four patches applied, Python 3.14):
 - Home Assistant 2026.12.0b0 — 934 passed; besides the 25 `test_llm_api.py` failures that also occur without the
   patches (test environment), 4 expected differences: the schema snapshots `[cover]` and `[climate]`, the storage round
   trip `[cover]`, and the new `test_entity_suggestions_existing_config.py::test_suggestions_for_other_channels` — all

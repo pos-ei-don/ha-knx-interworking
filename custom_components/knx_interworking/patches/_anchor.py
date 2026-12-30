@@ -378,9 +378,11 @@ def import_probe(root: Path, rels: list[str]) -> tuple[bool | None, str]:
         )
     except subprocess.TimeoutExpired:
         return False, "import probe timed out"
-    out = (res.stdout + res.stderr).strip()
-    if res.returncode == 0 and out.endswith("SKIP"):
+    # Only the return code and stdout decide. stderr may carry warnings of third-party
+    # packages although every import worked (2027.1: cryptography 51 via acme/hass_nabucasa).
+    word = res.stdout.strip().rpartition("\n")[2].strip()
+    if res.returncode == 0 and word == "SKIP":
         return None, "import probe skipped (Home Assistant not importable here)"
-    if res.returncode == 0 and out.endswith("OK"):
+    if res.returncode == 0 and word == "OK":
         return True, "import probe ok"
-    return False, "import probe failed: " + out[-400:]
+    return False, "import probe failed: " + (res.stdout + res.stderr).strip()[-400:]
